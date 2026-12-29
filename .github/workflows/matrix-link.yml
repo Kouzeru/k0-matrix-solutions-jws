@@ -1,0 +1,30 @@
+name: Matrix Link checks (ESP8266)
+on:
+  push:
+  pull_request:
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y libssl-dev
+      - run: sh tests/matrix-link/run.sh
+      - run: python3 tests/matrix-link/web_buffer.py
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: 1.1.1
+      - run: |
+          arduino-cli config init --overwrite
+          arduino-cli core update-index --additional-urls https://arduino.esp8266.com/stable/package_esp8266com_index.json
+          arduino-cli core install esp8266:esp8266@3.1.2 --additional-urls https://arduino.esp8266.com/stable/package_esp8266com_index.json
+          arduino-cli lib install 'Adafruit GFX Library@1.11.11' 'ESPAsyncTCP@1.2.4' 'ESP Async WebServer@3.7.7' 'ElegantOTA@3.1.7'
+      - run: |
+          mkdir -p /tmp/matrix-link/langgar
+          cp *.ino *.h /tmp/matrix-link/langgar/
+          cp -r fonts /tmp/matrix-link/langgar/
+          printf '#pragma once\n#define MATRIX_LINK_KEY "compile-test-only-do-not-flash"\n' >/tmp/matrix-link/langgar/matrix_link_config.h
+          arduino-cli compile --fqbn esp8266:esp8266:d1_mini --build-property 'compiler.cpp.extra_flags=-DELEGANTOTA_USE_ASYNC_WEBSERVER=1' /tmp/matrix-link/langgar

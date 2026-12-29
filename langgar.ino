@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "matrix_device_defaults.h"
 #include <pgmspace.h>
 
 #pragma GCC optimize ("O2")
@@ -211,7 +212,7 @@ void update_time(bool realtime=false){
 void update_bright_schedule() {
   static int32_t lastCheckedMinute = -1;
   if (!brightSchedules.enabled) return;
-  if (!rtc.time_ntp_synced && !rtc.time_rtc_synced) return;
+  if (!rtc.time_ntp_synced && !rtc.time_rtc_synced && !rtc.peerClock) return;
 
   int32_t curMinute = webEpoch / 60;
   if (curMinute == lastCheckedMinute) return;
@@ -249,6 +250,9 @@ void saveDisplayConfig(struct LedSettings* ls){
 
 #include "interfaces.h"
 #include "server.h"
+#ifdef HUB15
+#include "matrix_link_adapter.h"
+#endif
 
 void display_transition(){
   uint32_t tt = (millis()-lastMillis);
@@ -357,6 +361,9 @@ void setup() {
   
   rtc.begin(debug_ntp_sync,debug_wifi_sta_connect);
   setBeep(false, "setup");
+  #ifdef HUB15
+  matrixRoutes();
+  #endif
   beginServer();
   // OTA DETECT
   /*
@@ -456,9 +463,9 @@ void setup() {
   lastMicros1 = micros();
   lastMillis2 = lastMillis;
 
-  WiFi.mode(debug_wifi_sta_connect ? WIFI_AP_STA : WIFI_AP);
+  WiFi.mode(matrixDeviceHasAP() ? (debug_wifi_sta_connect ? WIFI_AP_STA : WIFI_AP) : (debug_wifi_sta_connect ? WIFI_STA : WIFI_OFF));
   if (debug_wifi_sta_connect) {
-    WiFi.begin(); // Reconnects to last SDK-saved STA credentials
+    matrixDeviceConnectSta(); // Private router credentials or last SDK-saved STA credentials
   }
   display.println(WiFi.localIP());
   display.display(true);
@@ -472,7 +479,7 @@ void setup() {
   Serial.println(ESP.getFreeHeap());
 
   sprintf(myAPSSID, "kzr_%d", ESP.getChipId());
-  WiFi.softAP(myAPSSID, "");
+  if(matrixDeviceHasAP()) WiFi.softAP(myAPSSID, MATRIX_DEVICE_AP_PASSWORD);
 
   IPAddress myIP = WiFi.softAPIP();
   Serial.print(F("AP IP address: "));
@@ -485,7 +492,7 @@ void setup() {
     Serial.println(F("Error setting up MDNS responder!"));
   }
   MDNS.addService("http", "tcp", 80);
-  dnsServer.start(DNS_PORT, "*", WiFi.softAPIP());
+  if(matrixDeviceHasAP()) dnsServer.start(DNS_PORT, "*", WiFi.softAPIP());
 
   Serial.print(F("Heap Free after DNS init: "));
   Serial.println(ESP.getFreeHeap());
@@ -501,6 +508,9 @@ void setup() {
   
   // Explicitly disable Wi-Fi sleep
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
+  #ifdef HUB15
+  matrixLink.begin();
+  #endif
 }
 
 int counter;
@@ -552,6 +562,10 @@ void loop() {
     }
   }
 
+  #ifdef HUB15
+  matrixLink.poll();
+  matrixUi.apply(matrixLink,matrixControl);
+  #endif
   update_time();
   update_salah_time();
   update_bright_schedule();
@@ -559,7 +573,11 @@ void loop() {
   button.update(checkWebButton());
   buttonPress = button.getHoldPress();
 
-  if(!isWebStreaming() && !isOTAUploading()){
+  if(!isWebStreaming() && !isOTAUploading()
+#ifdef HUB15
+    && !matrixLink.mirrored()
+#endif
+  ){
     display.fillScreen(display.color888(0,0,0));
     display_transition();
     uint32_t micrdiff = micros() - displaymicroslast; // not all display has this var
@@ -600,11 +618,15 @@ void loop() {
   avgfps += ((1000000.f/micrdiff2)-avgfps)*0.1;
 
   loopaudio();
-  dnsServer.processNextRequest();
+  if(matrixDeviceHasAP()) dnsServer.processNextRequest();
   MDNS.update();
 
   if(debug_display_stream)
-    pushWebDisplayUpdate((uint8_t*)display.getBuffer(), CANVAS_WIDTH*CANVAS_HEIGHT*2);
+    pushWebDisplayUpdate((uint8_t*)display.getBuffer(), CANVAS_WIDTH*CANVAS_HEIGHT*sizeof(*display.getBuffer()));
+  webReleaseDecodeTarget();
+  #ifdef HUB15
+  matrixLink.afterDraw();
+  #endif
 
   //freeHeapMin = min(freeHeapMin, ESP.getFreeHeap());
 
