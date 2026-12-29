@@ -1,4 +1,5 @@
 #include <functional>
+#include "matrix_device_defaults.h"
 //#define ELEGANTOTA_USE_ASYNC_WEBSERVER 1
 
 #if defined(ESP8266)
@@ -14,21 +15,6 @@
 
 //#include "InqPortal.h"
 //InqPortal svr;
-
-const char* ssid2       = "MATRIX SOLUTIONS";
-const char* password2   = "kouzerumatsukite";
-
-//const char* ssid2       = "pon-pes subulussalam";
-//const char* password2   = "12345678";
-
-//
-/*
-
-
-const char* ssid2       = "Be a Furry";
-const char* password2   = "solitsolit";
-*/
-
 
 char webInstanceName[256] = "";
 bool webInstanceUpdate = false;
@@ -1126,6 +1112,30 @@ struct StreamDecoderV2 {
 };
 
 static StreamDecoderV2 rxDecoder;
+// HUB15 uses GFXcanvas8; the RG88 wire format always has two bytes per pixel.
+// Allocate its independent state lazily; retain it across temporal-delta frames.
+static uint8_t* webRGStaging = nullptr;
+static inline size_t webCanvasPixels() { return size_t(CANVAS_WIDTH)*CANVAS_HEIGHT; }
+static inline bool webMonoCanvas() { return sizeof(*display.getBuffer()) == 1; }
+static uint8_t* webDecodeTarget() {
+  if (!webMonoCanvas()) return (uint8_t*)display.getBuffer();
+  if (!webRGStaging) {
+    if (ESP.getFreeHeap() < webCanvasPixels()*2+4096 || ESP.getMaxFreeBlockSize()<webCanvasPixels()*2) return nullptr;
+    webRGStaging = (uint8_t*)malloc(webCanvasPixels()*2);
+    if (webRGStaging) for(size_t i=0;i<webCanvasPixels();i++)
+      webRGStaging[2*i]=webRGStaging[2*i+1]=((uint8_t*)display.getBuffer())[i];
+  }
+  return webRGStaging;
+}
+static void webPublishMono() {
+  if (!webMonoCanvas() || !webRGStaging) return;
+  uint8_t* dst=(uint8_t*)display.getBuffer();
+  for(size_t i=0;i<webCanvasPixels();i++) dst[i]=max(webRGStaging[2*i],webRGStaging[2*i+1]);
+}
+static void webReleaseDecodeTarget() {
+  if (webRGStaging && !isWebStreaming()) { free(webRGStaging); webRGStaging=nullptr; }
+}
+
 
 static uint32_t wsTxClientId = 0; // Active laptop TX sender (excluded from RX broadcast)
 AsyncWebSocket ws("/ws");
@@ -1152,13 +1162,14 @@ void setupWS() {
 
     if (info->index == 0) {
       wsTxClientId = client->id(); // Mark this client as active sender
-      if (ESP.getMaxFreeBlockSize() < 4096) {
+      if (ESP.getMaxFreeBlockSize() < 4096 || !webDecodeTarget()) {
         wsDropFrame = true;
         wsTxDroppedTotal++;
         if (info->final) client->binary(&ACK_DROP, 1);
         return;
       }
       wsDropFrame = false;
+      lastWebStreamMillis = millis();
       rxDecoder.reset();
     }
 
@@ -1167,9 +1178,10 @@ void setupWS() {
       return;
     }
 
-    rxDecoder.feed(data, len, (uint8_t*)display.getBuffer(), 128 * 16);
+    if (uint8_t* target=webDecodeTarget()) rxDecoder.feed(data, len, target, webCanvasPixels());
 
     if (info->index + len == info->len && info->final) {
+      webPublishMono();
       lastWebStreamMillis = millis();
       client->binary(&ACK_OK, 1);
     }
@@ -1217,13 +1229,16 @@ const char* encodeBase64InPlace(uint8_t* buf, size_t rawLen, size_t bufMax) {
 
 // Encodes raw v2 binary stream into outBuf; returns byte length
 size_t encodeRLE_Raw(const uint8_t* buffer, size_t length, uint8_t* outBuf, size_t outMax) {
-  if (!buffer || length < 2 || outMax < 8) return 0;
+  const size_t bpp = webMonoCanvas()?1:2;
+  if (!buffer || length < bpp || outMax < 8 || length%bpp) return 0;
 
-  const size_t numPixels = length / 2;
+  const size_t numPixels = length / bpp;
   size_t outIdx = 0;
+  bool overflow = false;
 
   auto emit = [&](uint8_t byte) {
     if (outIdx < outMax) outBuf[outIdx++] = byte;
+    else overflow = true;
   };
 
   auto emitVLQ = [&](size_t val) {
@@ -1247,6 +1262,7 @@ size_t encodeRLE_Raw(const uint8_t* buffer, size_t length, uint8_t* outBuf, size
   };
 
   auto pixelAt = [&](size_t pos) -> uint16_t {
+    if (bpp==1) return uint16_t(buffer[pos])*257u;
     return (uint16_t(buffer[pos * 2]) << 8) | uint16_t(buffer[pos * 2 + 1]);
   };
 
@@ -1472,15 +1488,17 @@ size_t encodeRLE_Raw(const uint8_t* buffer, size_t length, uint8_t* outBuf, size
   }
 
   // Hard ceiling fallback for pathological alternating noise
-  if (outIdx > length + 4 && outMax >= length + 4) {
-    outIdx = 0;
+  const size_t wireLength = numPixels*2;
+  if (overflow || outIdx > wireLength + 4) {
+    if (outMax < wireLength + 4) return 0;
+    outIdx = 0; overflow = false;
     emit(0x00);
     emit(0x8B);
     emitVLQ(numPixels);
-    for (size_t k = 0; k < length; ++k) emit(buffer[k]);
+    for (size_t k = 0; k < numPixels; ++k) { uint16_t px=pixelAt(k);emit(px>>8);emit(px&255); }
   }
 
-  return outIdx;
+  return overflow ? 0 : outIdx;
 }
 
 uint32_t lastWebPush = 0;
@@ -1578,8 +1596,11 @@ void HTML_config(){
       if (index == 0) {
         rxDecoder.reset();
       }
-      rxDecoder.feed(data, len, (uint8_t*)display.getBuffer(), 128 * 16);
-      lastWebStreamMillis = millis();
+      if (uint8_t* target=webDecodeTarget()) {
+        rxDecoder.feed(data, len, target, webCanvasPixels());
+        webPublishMono();
+        lastWebStreamMillis = millis();
+      }
     }
   );
 
@@ -1665,12 +1686,10 @@ void HTML_config(){
       Serial.printf("Instance Updated: %s\n", webInstanceName);
     }
     if (request->hasParam("getwifissid")) {
-      request->send(200, "text/plain",  "uwufurry");
-      Serial.printf("WiFi Getted: %s\n", "uwufurry");
+      request->send(200, "text/plain", ""); // Never return saved network credentials.
     }
     if (request->hasParam("getwifipass")) {
-      request->send(200, "text/plain",  "nopass");
-      Serial.printf("WiFi Updated: %s\n", "nopass");
+      request->send(200, "text/plain", ""); // Never return saved network credentials.
     }
     if (request->hasParam("isitusingRTC")) {
       char buff[32];
@@ -1708,9 +1727,10 @@ void HTML_config(){
 }
 
 void ArduinoOTA_config(){
+  if(!matrixDeviceHasOTA())return;
   ArduinoOTA.setPort(80);
   ArduinoOTA.setHostname("kouzeru");
-  ArduinoOTA.setPassword("kouzerumatsukite");
+  ArduinoOTA.setPassword(MATRIX_DEVICE_OTA_PASSWORD);
 
   ArduinoOTA.onStart([]() {
     String type;
@@ -1793,10 +1813,12 @@ void ElegantOTA_config(
 void beginServer() {
   HTML_config();
   ArduinoOTA_config();
-  ElegantOTA_config();
   setupWS();
   setupSSE();
-  ElegantOTA.begin(&server);    // Start ElegantOTA
+  if(matrixDeviceHasOTA()){
+    ElegantOTA_config();
+    ElegantOTA.begin(&server, "matrix", MATRIX_DEVICE_OTA_PASSWORD);
+  }
 
   DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
   DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -1810,8 +1832,8 @@ bool OTA_connect(void (*func)()) {
   int32_t lastMillis = millis();
   int32_t lastMillis1 = lastMillis;
   WiFi.mode(WIFI_STA);
-  WiFi.begin(ssid2, password2);
-  Serial.printf("Connecting to %s ", ssid2);
+  matrixDeviceConnectSta();
+  Serial.println("Connecting to configured STA ...");
   while (WiFi.status() != WL_CONNECTED) {
     if (millis()-lastMillis1>0){
       lastMillis1++;
@@ -1837,6 +1859,5 @@ bool OTA_connect(void (*func)()) {
 
 void OTA_handle(void (*func)()){
   ws.cleanupClients();
-  ElegantOTA.loop();
-  ArduinoOTA.handle();
+  if(matrixDeviceHasOTA()){ElegantOTA.loop();ArduinoOTA.handle();}
 }

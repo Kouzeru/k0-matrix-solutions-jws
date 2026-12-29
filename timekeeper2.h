@@ -1,4 +1,5 @@
 #include "ds1307.h"
+#include "matrix_device_defaults.h"
 #include <time.h>
 #include <ESP8266WiFi.h>
 
@@ -19,7 +20,7 @@ int64_t millis64() {
     lastMillis = currentMillis;
 
     // Combine the overflow count and current millis to form a 64-bit value
-    return (overflowCount * (uint64_t)UINT32_MAX) + currentMillis;
+    return (uint64_t(overflowCount) << 32) | currentMillis;
 }
 
 class Timekeeper {
@@ -38,6 +39,9 @@ class Timekeeper {
     public:
     bool time_ntp_synced = false;
     bool time_rtc_synced = false;
+    bool peerClock=false;
+    time_t peerSyncTime=0;
+    int64_t peerSyncMillis=0;
     bool enable_ntp_sync = false;
     bool keep_sta_connected = false;
     
@@ -45,6 +49,8 @@ class Timekeeper {
         _sda = sda;
         _scl = scl;
     }
+    // Peer clock is not promoted to NTP or written to battery-backed RTC.
+    void setPeerWallTime(time_t t, unsigned ms){peerClock=true;peerSyncTime=t;peerSyncMillis=millis64()-ms;}
     void setUnixTimeCPU(time_t unix_time){
         last_sync_time = unix_time;
         last_sync_millis = millis64();
@@ -59,6 +65,7 @@ class Timekeeper {
         rtc.setUnixTime(unix_time);
     }
     void setUnixTime(time_t unix_time){
+        peerClock=false;
         setUnixTimeCPU(unix_time);
         setUnixTimeNTP(unix_time);
         setUnixTimeRTC(unix_time);
@@ -75,7 +82,7 @@ class Timekeeper {
             struct timeval tv;
             gettimeofday(&tv, nullptr);
             last_sync_time = tv.tv_sec;
-            last_sync_millis = millis64() - tv.tv_usec;
+            last_sync_millis = millis64() - tv.tv_usec/1000;
             time_ntp_synced = true;
             Serial.println("Synced to last NTP time");
         }else{
@@ -140,7 +147,7 @@ class Timekeeper {
                     if ( (WiFi.getMode() & WIFI_STA) == 0 || millis64() - wifi_last_millis > 15000 ) {
                         wifi_last_millis = millis64();
                         Serial.println("Connecting WiFi STA...");
-                        WiFi.begin();
+                        matrixDeviceConnectSta();
                     }
                 }
             } else if ( (WiFi.getMode() & WIFI_STA) != 0 ) {
@@ -155,7 +162,7 @@ class Timekeeper {
             if( millis64() - wifi_last_millis > 15000 ) {
                 wifi_last_millis = millis64();
                 Serial.println("WiFi not connected, connecting...");
-                WiFi.begin();
+                matrixDeviceConnectSta();
             }
             return;
         }
@@ -185,6 +192,7 @@ class Timekeeper {
             now = time(nullptr);
 
             time_ntp_synced = true;
+            peerClock=false;
             Serial.println("NTP time synchronized!");
     
             last_sync_time = now;
@@ -205,6 +213,7 @@ class Timekeeper {
     }
 
     time_t getUnixTimeFromCPU() {
+        if(peerClock)return peerSyncTime+(millis64()-peerSyncMillis)/1000;
         return last_sync_time + (millis64() - last_sync_millis) / 1000;
     }
     time_t getUnixTimeFromExternalRTC(){
@@ -242,6 +251,7 @@ class Timekeeper {
         return now;
     }
     int getMillisFromCPU(){
+        if(peerClock)return (millis64()-peerSyncMillis)%1000;
         return (millis64() - last_sync_millis) % 1000;
     }
     int getMillisFromExternalRTC(){
