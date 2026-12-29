@@ -1,0 +1,1341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RG88 QOI/RLE Compression Sandbox</title>
+<style>
+  :root {
+    --bg: #080808;
+    --panel: #111;
+    --border: #333;
+    --green: #00ff44;
+    --amber: #ffaa00;
+    --red: #ff3322;
+    --text: #e0e0e0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Courier New", Courier, "Lucida Console", monospace;
+    font-weight: bold;
+  }
+  h2 {
+    margin: 0 0 12px 0;
+    color: var(--amber);
+    font-size: 18px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+  .section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 12px;
+    margin-bottom: 14px;
+  }
+  .label-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--amber);
+  }
+  .canvas-wrap {
+    position: relative;
+    display: inline-block;
+    border: 3px outset #666;
+    background: #000;
+    line-height: 0;
+    max-width: 100%;
+  }
+  canvas {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    display: block;
+    max-width: 100%;
+    height: auto;
+    cursor: crosshair;
+  }
+  #mainCanvas {
+    width: 896px; /* 128 * 7 */
+    height: 112px; /* 16 * 7 */
+  }
+  #rawVisCanvas {
+    width: 512px; /* 128 * 4 */
+    height: 128px; /* 32 * 4 */
+    cursor: default;
+  }
+  .controls-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 10px;
+    align-items: center;
+    font-size: 13px;
+  }
+  .control-box {
+    background: #0a0a0a;
+    border: 1px solid #2a2a2a;
+    padding: 8px 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  button, label.file-btn {
+    background: #222;
+    color: var(--green);
+    border: 1px solid var(--green);
+    padding: 5px 10px;
+    font-family: inherit;
+    font-weight: bold;
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+  }
+  button:hover, label.file-btn:hover {
+    background: var(--green);
+    color: #000;
+  }
+  input[type="file"] { display: none; }
+  input[type="range"] {
+    accent-color: var(--amber);
+    width: 100px;
+    vertical-align: middle;
+  }
+  .swatch-preview {
+    width: 24px;
+    height: 24px;
+    border: 1px solid #fff;
+    display: inline-block;
+  }
+  .palette-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .swatch {
+    width: 22px;
+    height: 22px;
+    border: 1px solid #555;
+    cursor: pointer;
+  }
+  .swatch.active {
+    border: 2px solid #fff;
+    transform: scale(1.1);
+  }
+
+  /* Bottom Layout: Raw Visualizer + Teletext HUD */
+  .bottom-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-start;
+  }
+
+  /* Teletext Diagnostic Table */
+  #diag {
+    display: inline-grid;
+    grid-template-columns: auto minmax(150px, auto) 120px 44px;
+    column-gap: 10px;
+    row-gap: 6px;
+    align-items: center;
+    background: #000;
+    border: 1px solid #444;
+    padding: 10px 14px;
+    color: var(--green);
+    font-size: 14px;
+    letter-spacing: 0.5px;
+  }
+  .delta-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    padding: 2px 6px;
+    border: 1px solid #444;
+    background: #141414;
+    color: #888;
+    cursor: pointer;
+    user-select: none;
+  }
+  .delta-toggle input {
+    margin: 0;
+    accent-color: var(--amber);
+    cursor: pointer;
+  }
+  .delta-toggle.on {
+    border-color: var(--amber);
+    color: var(--amber);
+    background: #1f1700;
+  }
+  .delta-spacer {
+    font-size: 11px;
+    color: #666;
+    text-align: center;
+  }
+  .bar-bg {
+    width: 120px;
+    height: 12px;
+    background-color: #000;
+    border: 1px solid var(--green);
+  }
+  .bar-fill {
+    height: 100%;
+    width: 0%;
+    background-color: var(--green);
+  }
+  .badge-ok {
+    color: #000;
+    background: var(--green);
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+  .badge-err {
+    color: #fff;
+    background: var(--red);
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+  
+  /* LRU slot distribution */
+  #lruWrap {
+    width: 518px; /* 512px inner + 2 * 3px border to align flush with #rawVisCanvas */
+    max-width: 100%;
+    margin-top: 8px;
+    border: 3px outset #666;
+    background: #000;
+    padding: 6px 4px 4px 4px;
+  }
+  #lruChart {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 2px;
+    height: 72px;
+    width: 100%;
+  }
+  .lru-col {
+    flex: 1;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .lru-track {
+    width: 100%;
+    flex: 1;
+    background: #0d0d0d;
+    border: 1px solid #1f331f;
+    display: flex;
+    align-items: flex-end;
+  }
+  .lru-fill {
+    width: 100%;
+    height: 0%;
+    background: var(--green);
+  }
+  /* Tier dividers after index 1 (1bp), 3 (2bp), 7 (3bp), and 31 (5bp -> RAW) */
+  .lru-col:nth-child(2) .lru-track,
+  .lru-col:nth-child(4) .lru-track,
+  .lru-col:nth-child(8) .lru-track,
+  .lru-col:nth-child(32) .lru-track {
+    border-right-color: var(--amber);
+  }
+  .lru-col:nth-child(33) .lru-fill {
+    background: var(--red);
+  }
+  .lru-col:nth-child(33) .lru-idx {
+    color: var(--amber);
+  }
+  .lru-idx {
+    font-size: 8px;
+    color: #777;
+    margin-top: 2px;
+    line-height: 1;
+  }
+</style>
+</head>
+<body>
+
+  <h2>RG88 Compression &amp; Delta Opcode Lab (128x16)</h2>
+  
+<!-- Live Math Shader & ESP8266 SSE Transcode Tester -->
+	  <div class="control-box" style="width: 100%;">
+        <span style="color:#ffaa00;">SHADER [R, G]:</span>
+        <input type="text" id="shaderExpr"
+               value="[128+127*sin(x/128+t/16), 128+127*sin(y/32+t/11)]"
+               style="flex: 1; min-width: 260px; background:#000; color:#00ff44; border:1px solid #444; padding:4px 6px; font-family:inherit; font-size:12px;">
+        <button id="btnToggleShader">RUN SHADER</button>
+      </div>
+	  <!-- Webcam / OBS Virtual Camera Live Input -->
+      <div class="control-box">
+        <span style="color:#ffaa00;">CAM SOURCE:</span>
+        <select id="camSelect"
+                style="max-width: 240px; background:#000; color:#00ff44; border:1px solid #444; padding:4px 6px; font-family:inherit; font-size:12px;">
+          <option value="">-- Click Refresh / Start --</option>
+        </select>
+        <button id="btnRefreshCams">REFRESH</button>
+        <button id="btnToggleCam">START CAM</button>
+        <video id="camVideo" autoplay playsinline muted style="display:none;"></video>
+
+        <span style="color:#ffaa00; margin-left: 8px;">ESP SSE:</span>
+        <input type="text" id="espUrl" value="http://192.168.4.1/events"
+               style="width: 190px; background:#000; color:#00ff44; border:1px solid #444; padding:4px 6px; font-family:inherit; font-size:12px;">
+        <button id="btnToggleEsp">CONNECT ESP</button>
+        <button id="btnStreamToEsp">STREAM TO ESP</button>
+      </div>
+	  
+	  
+  <!-- TOP: 128x16 Editable Canvas + Image Upload + Palette -->
+  <div class="section">
+  
+    <div class="label-row">
+      <span>SOURCE CANVAS (128x16 RG88 — CLICK &amp; DRAG TO DRAW)</span>
+      <span id="verifyBadge" class="badge-ok">LOSSLESS VERIFIED</span>
+    </div>
+
+    <div class="canvas-wrap">
+      <canvas id="mainCanvas" width="128" height="16"></canvas>
+    </div>
+
+    <div class="controls-grid">
+      <!-- Image Upload & Presets -->
+      <div class="control-box">
+        <label class="file-btn">
+          UPLOAD IMAGE (RESIZE 128x16 RG)
+          <input type="file" id="imgUpload" accept="image/*">
+        </label>
+        <button id="btnPresetGrad">PRESET: hueRG GRADIENT</button>
+        <button id="btnPresetText">PRESET: TEXT + CLOCK</button>
+        <button id="btnPresetNoise">PRESET: PARTICLE NOISE</button>
+        <button id="btnClear">CLEAR (0,0)</button>
+      </div>
+
+      <!-- Adjustable RG88 Brush -->
+      <div class="control-box">
+        <span class="swatch-preview" id="brushPreview"></span>
+        <label style="color:#ff5544;">R: <input type="range" id="sliderR" min="0" max="255" value="255"><span id="valR">255</span></label>
+        <label style="color:#44ff55;">G: <input type="range" id="sliderG" min="0" max="255" value="180"><span id="valG">180</span></label>
+        <button id="btnAddSwatch">+ PALETTE</button>
+        <label>BRUSH:
+          <select id="brushSize" style="background:#222;color:#0f0;border:1px solid #0f0;font-family:inherit;">
+            <option value="1">1x1</option>
+            <option value="2">2x2</option>
+            <option value="3">3x3</option>
+          </select>
+        </label>
+      </div>
+
+      <!-- Clickable Swatches -->
+      <div class="control-box">
+        <span style="color:#888;">PALETTE:</span>
+        <div class="palette-list" id="paletteList"></div>
+      </div>
+	  
+	</div>
+  </div>
+
+  <!-- BOTTOM: 128x32 Raw Compressed Stream Visualizer + Teletext HUD with Delta Toggles -->
+  <div class="section">
+    <div class="bottom-grid">
+      <div>
+        <div class="label-row">
+          <span>RAW COMPRESSED STREAM (128x32 RG88 = 8192B VIEW)</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="rawVisCanvas" width="128" height="32"></canvas>
+        </div>
+        <div id="lruWrap">
+          <div style="display:flex; justify-content:space-between; font-size:11px; color:#ffaa00; margin-bottom:4px;">
+            <span>LRU HIT DISTRIBUTION (SLOTS 0..31 + RAW)</span>
+            <span id="lruMaxLabel">PEAK: 0%</span>
+          </div>
+          <div id="lruChart"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="label-row">
+          <span>TELETEXT CODEC DIAGNOSTICS (WHOLE-CANVAS DELTA TOGGLES)</span>
+        </div>
+        <div id="diag">
+          <!-- Row 0: Size -->
+          <span class="delta-spacer">[4096B RAW]</span>
+          <span id="lbl-size">size: 0 bytes</span>
+          <div class="bar-bg"><div id="bar-size" class="bar-fill"></div></div>
+          <span id="pct-size">0%</span>
+
+          <!-- Row 1: Raw Pixels -->
+          <span class="delta-spacer">[0x03 ESC]</span>
+          <span id="lbl-raw">raw: 0 pixels</span>
+          <div class="bar-bg"><div id="bar-raw" class="bar-fill"></div></div>
+          <span id="pct-raw">0%</span>
+
+          <!-- Row 2: Run (Tier 0: 0x20 / 0x30) -->
+          <label class="delta-toggle" id="tog-wrap-0" title="0 0x20 (Abs) / 0 0x30 (Delta)">
+            <input type="checkbox" id="delta-0"> &Delta; RUN
+          </label>
+          <span id="lbl-run">run: 0 pixels</span>
+          <div class="bar-bg"><div id="bar-run" class="bar-fill"></div></div>
+          <span id="pct-run">0%</span>
+
+          <!-- Row 3: 5bp (Tier 1: 0x21 / 0x31) -->
+          <label class="delta-toggle" id="tog-wrap-1" title="0 0x21 (Abs) / 0 0x31 (Delta)">
+            <input type="checkbox" id="delta-1"> &Delta; 5BP
+          </label>
+          <span id="lbl-5bp">5bp: 0 pixels</span>
+          <div class="bar-bg"><div id="bar-5bp" class="bar-fill"></div></div>
+          <span id="pct-5bp">0%</span>
+
+          <!-- Row 4: 3bp (Tier 2: 0x22 / 0x32) -->
+          <label class="delta-toggle" id="tog-wrap-2" title="0 0x22 (Abs) / 0 0x32 (Delta)">
+            <input type="checkbox" id="delta-2"> &Delta; 3BP
+          </label>
+          <span id="lbl-3bp">3bp: 0 pixels</span>
+          <div class="bar-bg"><div id="bar-3bp" class="bar-fill"></div></div>
+          <span id="pct-3bp">0%</span>
+
+          <!-- Row 5: 2bp (Tier 3: 0x23 / 0x33) -->
+          <label class="delta-toggle" id="tog-wrap-3" title="0 0x23 (Abs) / 0 0x33 (Delta)">
+            <input type="checkbox" id="delta-3"> &Delta; 2BP
+          </label>
+          <span id="lbl-2bp">2bp: 0 pixels</span>
+          <div class="bar-bg"><div id="bar-2bp" class="bar-fill"></div></div>
+          <span id="pct-2bp">0%</span>
+
+          <!-- Row 6: 1bp (Tier 4: 0x24 / 0x34) -->
+          <label class="delta-toggle" id="tog-wrap-4" title="0 0x24 (Abs) / 0 0x34 (Delta)">
+            <input type="checkbox" id="delta-4"> &Delta; 1BP
+          </label>
+          <span id="lbl-1bp">1bp: 0 pixels</span>
+          <div class="bar-bg"><div id="bar-1bp" class="bar-fill"></div></div>
+          <span id="pct-1bp">0%</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const W = 128;
+const H = 16;
+const TOTAL_PX = W * H; // 2048
+
+const mainCanvas = document.getElementById('mainCanvas');
+const mainCtx = mainCanvas.getContext('2d');
+const rawVisCanvas = document.getElementById('rawVisCanvas');
+const rawVisCtx = rawVisCanvas.getContext('2d');
+
+// Source RG88 framebuffer (2048 x uint16: (R << 8) | G)
+const frameRG = new Uint16Array(TOTAL_PX);
+
+// Current brush state
+let brushR = 255;
+let brushG = 180;
+let isDrawing = false;
+
+// Default RG88 palette swatches
+const palette = [
+  [0, 0], [255, 0], [0, 255], [255, 255],
+  [255, 180], [255, 96], [180, 255], [96, 255],
+  [64, 0], [0, 64], [128, 128], [32, 16]
+];
+
+// --- RG88 Helpers ---
+function packDelta(px, prev) {
+  const dR = ((px >> 8) - (prev >> 8)) & 0xFF;
+  const dG = ((px & 0xFF) - (prev & 0xFF)) & 0xFF;
+  return (dR << 8) | dG;
+}
+
+function applyDelta(prev, delta) {
+  const r = ((prev >> 8) + (delta >> 8)) & 0xFF;
+  const g = ((prev & 0xFF) + (delta & 0xFF)) & 0xFF;
+  return (r << 8) | g;
+}
+
+function hueRG(c, h) {
+  const sign = (h >> 9) & 1;
+  h = ((h ^ (-sign)) & 511) + sign;
+  const r = (c * Math.min(512 - h, 256)) >> 8;
+  const g = (c * Math.min(h, 256)) >> 8;
+  return ((r & 0xFF) << 8) | (g & 0xFF);
+}
+
+// --- Render Source Canvas from frameRG ---
+function renderMainCanvas() {
+  const img = mainCtx.createImageData(W, H);
+  for (let p = 0; p < TOTAL_PX; p++) {
+    const rg = frameRG[p];
+    const idx = p << 2;
+    img.data[idx + 0] = (rg >> 8) & 0xFF;
+    img.data[idx + 1] = rg & 0xFF;
+    img.data[idx + 2] = 0;
+    img.data[idx + 3] = 255;
+  }
+  mainCtx.putImageData(img, 0, 0);
+}
+
+// --- ENCODER (Supports Whole-Canvas Delta Toggle per Opcode Tier) ---
+function encodeFrame(src, deltaMask) {
+  const out = [];
+
+  // Emit mode-enable commands at start of stream for active delta tiers
+  for (let t = 0; t < 5; t++) {
+    if ((deltaMask >> t) & 1) {
+      out.push(0x00, 0x30 + t);
+    }
+  }
+
+  const absCache = new Uint16Array(32);
+  const deltaCache = new Uint16Array(32);
+  let lastPixel = 0;
+  let lastDelta = 0;
+
+  let i = 0;
+  while (i < TOTAL_PX) {
+    // 1. Evaluate RLE (Tier 0: Absolute Run vs Delta Run)
+    const isDeltaRLE = (deltaMask & 1) !== 0;
+    let run = 0;
+    let simPx = lastPixel;
+
+    if (isDeltaRLE) {
+      while (i + run < TOTAL_PX) {
+        const nextSim = applyDelta(simPx, lastDelta);
+        if (src[i + run] === nextSim) {
+          simPx = nextSim;
+          run++;
+        } else {
+          break;
+        }
+      }
+    } else {
+      while (i + run < TOTAL_PX && src[i + run] === lastPixel) {
+        run++;
+      }
+    }
+
+    if (run >= 4) {
+      const count = Math.min(run, 65535);
+      if (count <= 31) {
+        out.push(count);
+      } else if (count <= 255) {
+        out.push(0x01, count);
+      } else {
+        out.push(0x02, (count >> 8) & 0xFF, count & 0xFF);
+      }
+      if (isDeltaRLE) {
+        lastPixel = simPx;
+      } else {
+        lastDelta = 0;
+      }
+      i += count;
+      continue;
+    }
+
+    // 2. Lookahead up to 6 pixels across both caches
+    const n = Math.min(TOTAL_PX - i, 6);
+    const px = new Uint16Array(n);
+    const offAbs = new Int8Array(n);
+    const offDel = new Int8Array(n);
+
+    const snapAbs = Array.from({ length: n }, () => new Uint16Array(32));
+    const snapDel = Array.from({ length: n }, () => new Uint16Array(32));
+    const snapLastPx = new Uint16Array(n);
+    const snapLastDel = new Uint16Array(n);
+
+    const tmpAbs = new Uint16Array(absCache);
+    const tmpDel = new Uint16Array(deltaCache);
+    let tmpLastPx = lastPixel;
+
+    for (let k = 0; k < n; k++) {
+      const curPx = src[i + k];
+      const curDel = packDelta(curPx, tmpLastPx);
+      px[k] = curPx;
+
+      // Search & update simulated absCache
+      let aIdx = -1;
+      for (let j = 0; j < 32; j++) {
+        if (tmpAbs[j] === curPx) { aIdx = j; break; }
+      }
+      offAbs[k] = aIdx;
+      if (aIdx >= 0) {
+        for (let j = aIdx; j > 0; j--) tmpAbs[j] = tmpAbs[j - 1];
+        tmpAbs[0] = curPx;
+      } else {
+        for (let j = 31; j > 0; j--) tmpAbs[j] = tmpAbs[j - 1];
+        tmpAbs[0] = curPx;
+      }
+
+      // Search & update simulated deltaCache
+      let dIdx = -1;
+      for (let j = 0; j < 32; j++) {
+        if (tmpDel[j] === curDel) { dIdx = j; break; }
+      }
+      offDel[k] = dIdx;
+      if (dIdx >= 0) {
+        for (let j = dIdx; j > 0; j--) tmpDel[j] = tmpDel[j - 1];
+        tmpDel[0] = curDel;
+      } else {
+        for (let j = 31; j > 0; j--) tmpDel[j] = tmpDel[j - 1];
+        tmpDel[0] = curDel;
+      }
+
+      tmpLastPx = curPx;
+      snapAbs[k].set(tmpAbs);
+      snapDel[k].set(tmpDel);
+      snapLastPx[k] = curPx;
+      snapLastDel[k] = curDel;
+    }
+
+    // Helper to get active offset array for tier `t`
+    const getTierOff = (t) => ((deltaMask >> t) & 1) ? offDel : offAbs;
+    const fits = (t, count, limit) => {
+      if (n < count) return false;
+      const arr = getTierOff(t);
+      for (let k = 0; k < count; k++) {
+        if (arr[k] < 0 || arr[k] >= limit) return false;
+      }
+      return true;
+    };
+
+    let consumed = 0;
+	let usedTier = -1; // -1 = RAW (0x03), 1 = 5bp, 2 = 3bp, 3 = 2bp, 4 = 1bp
+
+    // Tier 4: 1bp (6 pixels, limit 2)
+    if (fits(4, 6, 2)) {
+      const o = getTierOff(4);
+      out.push(0xC0 | (o[0] << 5) | (o[1] << 4) | (o[2] << 3) | (o[3] << 2) | (o[4] << 1) | o[5]);
+      consumed = 6;
+	  usedTier = 4;
+    }
+    // Tier 3: 2bp (3 pixels, limit 4)
+    else if (fits(3, 3, 4)) {
+      const o = getTierOff(3);
+      out.push(0x80 | (o[0] << 4) | (o[1] << 2) | o[2]);
+      consumed = 3;
+	  usedTier = 3;
+    }
+    // Tier 2: 3bp (2 pixels, limit 8)
+    else if (fits(2, 2, 8)) {
+      const o = getTierOff(2);
+      out.push(0x40 | (o[0] << 3) | o[1]);
+      consumed = 2;
+	  usedTier = 2;
+    }
+    // Tier 1: 5bp (1 pixel, limit 32)
+    else if (fits(1, 1, 32)) {
+      const o = getTierOff(1);
+      out.push(0x20 | o[0]);
+      consumed = 1;
+	  usedTier = 1;
+    }
+    // Escape Hatch: 0x03 RAW RG88
+    else {
+      out.push(0x03, (px[0] >> 8) & 0xFF, px[0] & 0xFF);
+      consumed = 1;
+	  usedTier = -1;
+    }
+
+    // Note: Keep both caches strictly synchronized with the decoder
+    // When a tier hits in Abs mode, deltaCache is NOT inserted unless RAW,
+    // so we replay exact state updates for `consumed` pixels to stay 100% deterministic.
+    for (let k = 0; k < consumed; k++) {
+      const curPx = px[k];
+      const curDel = packDelta(curPx, lastPixel);
+
+      if (usedTier === -1) {
+        // RAW 0x03 updates both caches
+        for (let j = 31; j > 0; j--) {
+          absCache[j] = absCache[j - 1];
+          deltaCache[j] = deltaCache[j - 1];
+        }
+        absCache[0] = curPx;
+        deltaCache[0] = curDel;
+      } else if ((deltaMask >> usedTier) & 1) {
+        // Delta hit touches deltaCache only
+        const idx = offDel[k];
+        for (let j = idx; j > 0; j--) deltaCache[j] = deltaCache[j - 1];
+        deltaCache[0] = curDel;
+      } else {
+        // Abs hit touches absCache only
+        const idx = offAbs[k];
+        for (let j = idx; j > 0; j--) absCache[j] = absCache[j - 1];
+        absCache[0] = curPx;
+      }
+      lastDelta = curDel;
+      lastPixel = curPx;
+    }
+
+    i += consumed;
+  }
+
+  return new Uint8Array(out);
+}
+
+// --- DECODER + DIAGNOSTIC COUNTER ---
+function decodeAndStats(bytes) {
+  const lruHits = new Uint16Array(33);
+  const decoded = new Uint16Array(TOTAL_PX);
+  const absCache = new Uint16Array(32);
+  const deltaCache = new Uint16Array(32);
+  let deltaMask = 0;
+  let lastPixel = 0;
+  let lastDelta = 0;
+
+  let statRaw = 0, statRun = 0, stat5bp = 0, stat3bp = 0, stat2bp = 0, stat1bp = 0;
+  let p = 0, i = 0;
+
+  const pushPx = (px) => {
+    if (p < TOTAL_PX) decoded[p] = px;
+    lastPixel = px;
+    p++;
+  };
+
+  const touch = (arr, off) => {
+    const val = arr[off];
+    for (let j = off; j > 0; j--) arr[j] = arr[j - 1];
+    arr[0] = val;
+    return val;
+  };
+
+  const decodeTier = (tier, off) => {
+    lruHits[off]++;
+    if ((deltaMask >> tier) & 1) {
+      const d = touch(deltaCache, off);
+      const px = applyDelta(lastPixel, d);
+      lastDelta = d;
+      pushPx(px);
+    } else {
+      const px = touch(absCache, off);
+      lastDelta = packDelta(px, lastPixel);
+      pushPx(px);
+    }
+  };
+
+  const runPixels = (count) => {
+    for (let j = 0; j < count; j++) {
+      if (deltaMask & 1) {
+        pushPx(applyDelta(lastPixel, lastDelta));
+      } else {
+        lastDelta = 0;
+        pushPx(lastPixel);
+      }
+    }
+    statRun += count;
+  };
+
+  while (i < bytes.length && p < TOTAL_PX) {
+    const ctrl = bytes[i++];
+
+    if (ctrl === 0x00) {
+      const cmd = bytes[i++];
+      if (cmd >= 0x20 && cmd <= 0x24) deltaMask &= ~(1 << (cmd - 0x20));
+      else if (cmd >= 0x30 && cmd <= 0x34) deltaMask |= (1 << (cmd - 0x30));
+    } else if (ctrl === 0x01) {
+      runPixels(bytes[i++]);
+    } else if (ctrl === 0x02) {
+      runPixels((bytes[i++] << 8) | bytes[i++]);
+    } else if (ctrl === 0x03) {
+      const px = (bytes[i++] << 8) | bytes[i++];
+      const del = packDelta(px, lastPixel);
+      for (let j = 31; j > 0; j--) {
+        absCache[j] = absCache[j - 1];
+        deltaCache[j] = deltaCache[j - 1];
+      }
+      absCache[0] = px;
+      deltaCache[0] = del;
+      lastDelta = del;
+      pushPx(px);
+      statRaw += 1;
+      lruHits[32] += 1;
+    } else if (ctrl < 0x20) {
+      runPixels(ctrl);
+    } else if (ctrl < 0x40) {
+      decodeTier(1, ctrl & 0x1F);
+      stat5bp += 1;
+    } else if (ctrl < 0x80) {
+      decodeTier(2, (ctrl >> 3) & 0x07);
+      decodeTier(2, ctrl & 0x07);
+      stat3bp += 2;
+    } else if (ctrl < 0xC0) {
+      decodeTier(3, (ctrl >> 4) & 0x03);
+      decodeTier(3, (ctrl >> 2) & 0x03);
+      decodeTier(3, ctrl & 0x03);
+      stat2bp += 3;
+    } else {
+      decodeTier(4, (ctrl >> 5) & 0x01);
+      decodeTier(4, (ctrl >> 4) & 0x01);
+      decodeTier(4, (ctrl >> 3) & 0x01);
+      decodeTier(4, (ctrl >> 2) & 0x01);
+      decodeTier(4, (ctrl >> 1) & 0x01);
+      decodeTier(4, ctrl & 0x01);
+      stat1bp += 6;
+    }
+  }
+
+  return { decoded, statRaw, statRun, stat5bp, stat3bp, stat2bp, stat1bp, lruHits };
+}
+
+// --- Render 128x32 Raw Compressed Bytes Visualization ---
+function renderRawStreamVisual(bytes) {
+  const img = rawVisCtx.createImageData(128, 32);
+  const maxPixels = 128 * 32;
+  for (let p = 0; p < maxPixels; p++) {
+    const bIdx = p * 2;
+    const idx = p << 2;
+    if (bIdx < bytes.length) {
+      img.data[idx + 0] = bytes[bIdx];
+      img.data[idx + 1] = (bIdx + 1 < bytes.length) ? bytes[bIdx + 1] : 0;
+      img.data[idx + 2] = 0;
+      img.data[idx + 3] = 255;
+    } else {
+      img.data[idx + 0] = 0;
+      img.data[idx + 1] = 0;
+      img.data[idx + 2] = 0;
+      img.data[idx + 3] = 255;
+    }
+  }
+  rawVisCtx.putImageData(img, 0, 0);
+}
+
+// --- Full Pipeline Update ---
+function runPipeline() {
+  renderMainCanvas();
+
+  let deltaMask = 0;
+  for (let t = 0; t < 5; t++) {
+    const cb = document.getElementById(`delta-${t}`);
+    const wrap = document.getElementById(`tog-wrap-${t}`);
+    if (cb.checked) {
+      deltaMask |= (1 << t);
+      wrap.classList.add('on');
+    } else {
+      wrap.classList.remove('on');
+    }
+  }
+
+  const compressed = encodeFrame(frameRG, deltaMask);
+  pushFrameToEsp(compressed);
+  renderRawStreamVisual(compressed);
+
+  const res = decodeAndStats(compressed);
+
+  // Verify lossless match
+  let mismatch = false;
+  for (let k = 0; k < TOTAL_PX; k++) {
+    if (res.decoded[k] !== frameRG[k]) {
+      mismatch = true;
+      break;
+    }
+  }
+  const badge = document.getElementById('verifyBadge');
+  if (mismatch) {
+    badge.className = 'badge-err';
+    badge.textContent = 'DECODE MISMATCH';
+  } else {
+    badge.className = 'badge-ok';
+    badge.textContent = 'LOSSLESS VERIFIED';
+  }
+
+  const setStat = (key, val, unit, max) => {
+    const pct = Math.min(100, Math.round((val / max) * 100));
+    document.getElementById(`lbl-${key}`).textContent = `${key}: ${val} ${unit}`;
+    document.getElementById(`bar-${key}`).style.width = `${pct}%`;
+    document.getElementById(`pct-${key}`).textContent = `${pct}%`;
+  };
+
+  setStat('size', compressed.length, 'bytes', TOTAL_PX * 2);
+  setStat('raw',  res.statRaw,  'pixels', TOTAL_PX);
+  setStat('run',  res.statRun,  'pixels', TOTAL_PX);
+  setStat('5bp',  res.stat5bp,  'pixels', TOTAL_PX);
+  setStat('3bp',  res.stat3bp,  'pixels', TOTAL_PX);
+  setStat('2bp',  res.stat2bp,  'pixels', TOTAL_PX);
+  setStat('1bp',  res.stat1bp,  'pixels', TOTAL_PX);
+  
+  let maxHit = 0;
+  for (let k = 0; k < 33; k++) {
+    if (res.lruHits[k] > maxHit) maxHit = res.lruHits[k];
+  }
+  const peakPct = Math.round((maxHit / TOTAL_PX) * 100);
+  document.getElementById('lruMaxLabel').textContent = `PEAK: ${peakPct}% (${maxHit} px)`;
+
+  for (let k = 0; k < 33; k++) {
+    const normPct = maxHit > 0 ? (res.lruHits[k] / maxHit) * 100 : 0;
+    const name = k < 32 ? `Offset ${k}` : 'RAW (0x03)';
+    lruFills[k].style.height = `${normPct.toFixed(1)}%`;
+    lruFills[k].parentElement.parentElement.title =
+      `${name}: ${res.lruHits[k]} px (${((res.lruHits[k] / TOTAL_PX) * 100).toFixed(1)}% of frame)`;
+  }
+  
+}
+
+// --- Brush & Palette UI ---
+const sliderR = document.getElementById('sliderR');
+const sliderG = document.getElementById('sliderG');
+const valR = document.getElementById('valR');
+const valG = document.getElementById('valG');
+const brushPreview = document.getElementById('brushPreview');
+const paletteList = document.getElementById('paletteList');
+
+function updateBrushUI() {
+  brushR = parseInt(sliderR.value, 10);
+  brushG = parseInt(sliderG.value, 10);
+  valR.textContent = brushR;
+  valG.textContent = brushG;
+  brushPreview.style.backgroundColor = `rgb(${brushR}, ${brushG}, 0)`;
+}
+
+function renderPalette() {
+  paletteList.innerHTML = '';
+  palette.forEach(([r, g]) => {
+    const div = document.createElement('div');
+    div.className = 'swatch';
+    div.style.backgroundColor = `rgb(${r}, ${g}, 0)`;
+    div.title = `R:${r}, G:${g}`;
+    div.onclick = () => {
+      sliderR.value = r;
+      sliderG.value = g;
+      updateBrushUI();
+    };
+    paletteList.appendChild(div);
+  });
+}
+
+sliderR.oninput = updateBrushUI;
+sliderG.oninput = updateBrushUI;
+document.getElementById('btnAddSwatch').onclick = () => {
+  palette.push([brushR, brushG]);
+  renderPalette();
+};
+
+// --- Click & Drag Painting on 128x16 Canvas ---
+function paintAtEvent(e) {
+  const rect = mainCanvas.getBoundingClientRect();
+  const scaleX = W / rect.width;
+  const scaleY = H / rect.height;
+  const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+  const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+  const cx = Math.floor((clientX - rect.left) * scaleX);
+  const cy = Math.floor((clientY - rect.top) * scaleY);
+  const size = parseInt(document.getElementById('brushSize').value, 10);
+  const color16 = ((brushR & 0xFF) << 8) | (brushG & 0xFF);
+
+  for (let dy = 0; dy < size; dy++) {
+    for (let dx = 0; dx < size; dx++) {
+      const px = cx + dx;
+      const py = cy + dy;
+      if (px >= 0 && px < W && py >= 0 && py < H) {
+        frameRG[py * W + px] = color16;
+      }
+    }
+  }
+  runPipeline();
+}
+
+mainCanvas.addEventListener('mousedown', (e) => { isDrawing = true; paintAtEvent(e); });
+window.addEventListener('mousemove', (e) => { if (isDrawing) paintAtEvent(e); });
+window.addEventListener('mouseup', () => { isDrawing = false; });
+mainCanvas.addEventListener('touchstart', (e) => { e.preventDefault(); isDrawing = true; paintAtEvent(e); }, { passive: false });
+mainCanvas.addEventListener('touchmove', (e) => { e.preventDefault(); if (isDrawing) paintAtEvent(e); }, { passive: false });
+window.addEventListener('touchend', () => { isDrawing = false; });
+
+// --- Image Upload -> Resize 128x16 -> Quantize RG88 ---
+document.getElementById('imgUpload').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const tmp = document.createElement('canvas');
+    tmp.width = W;
+    tmp.height = H;
+    const tctx = tmp.getContext('2d');
+    tctx.drawImage(img, 0, 0, W, H);
+    const data = tctx.getImageData(0, 0, W, H).data;
+    for (let p = 0; p < TOTAL_PX; p++) {
+      const idx = p << 2;
+      const r = data[idx + 0];
+      const g = data[idx + 1];
+      frameRG[p] = (r << 8) | g;
+    }
+    runPipeline();
+  };
+  img.src = URL.createObjectURL(file);
+});
+
+// --- Presets ---
+function loadPresetGrad() {
+  frameRG.fill(0);
+  // Mimic LedEditMenu 32x8 hueRG gradient + text bars
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 32; x++) {
+      frameRG[(y + 8) * W + x] = hueRG(x + y * 32, 64);
+    }
+  }
+  // Smooth horizontal gradient bar on right
+  for (let x = 36; x < 124; x++) {
+    const c = hueRG(255, (x - 36) * 5);
+    frameRG[3 * W + x] = c;
+    frameRG[4 * W + x] = c;
+  }
+  runPipeline();
+}
+
+function loadPresetText() {
+  const tmp = document.createElement('canvas');
+  tmp.width = W;
+  tmp.height = H;
+  const tctx = tmp.getContext('2d');
+  tctx.fillStyle = '#000';
+  tctx.fillRect(0, 0, W, H);
+  tctx.font = 'bold 11px monospace';
+  tctx.fillStyle = '#ff0';
+  tctx.fillText('20:50', 2, 12);
+  tctx.font = 'bold 8px monospace';
+  tctx.fillStyle = '#0f0';
+  tctx.fillText('Waktu Jelang', 38, 7);
+  tctx.fillStyle = '#fa0';
+  tctx.fillText("Isya' 04:26", 38, 15);
+
+  const data = tctx.getImageData(0, 0, W, H).data;
+  for (let p = 0; p < TOTAL_PX; p++) {
+    const idx = p << 2;
+    frameRG[p] = (data[idx + 0] << 8) | data[idx + 1];
+  }
+  runPipeline();
+}
+
+function loadPresetNoise() {
+  for (let p = 0; p < TOTAL_PX; p++) {
+    if (Math.random() < 0.25) {
+      const r = Math.floor(Math.random() * 256);
+      const g = Math.floor(Math.random() * 256);
+      frameRG[p] = (r << 8) | g;
+    } else {
+      frameRG[p] = 0;
+    }
+  }
+  runPipeline();
+}
+
+document.getElementById('btnPresetGrad').onclick = loadPresetGrad;
+document.getElementById('btnPresetText').onclick = loadPresetText;
+document.getElementById('btnPresetNoise').onclick = loadPresetNoise;
+document.getElementById('btnClear').onclick = () => { frameRG.fill(0); runPipeline(); };
+
+// Bind all 5 delta toggles
+for (let t = 0; t < 5; t++) {
+  document.getElementById(`delta-${t}`).addEventListener('change', runPipeline);
+}
+
+// --- LIVE MODE STATE (Shader Loop & ESP8266 Stream) ---
+let shaderAnimId = null;
+let shaderFn = null;
+let shaderFrame = 0;
+let espSource = null;
+
+const btnToggleShader = document.getElementById('btnToggleShader');
+const shaderInput = document.getElementById('shaderExpr');
+const btnToggleEsp = document.getElementById('btnToggleEsp');
+const espUrlInput = document.getElementById('espUrl');
+
+const lruChart = document.getElementById('lruChart');
+const lruFills = [];
+for (let idx = 0; idx < 33; idx++) {
+  const col = document.createElement('div');
+  col.className = 'lru-col';
+  const label = idx < 32 ? idx : 'RAW';
+  col.innerHTML = `<div class="lru-track"><div class="lru-fill"></div></div><span class="lru-idx">${label}</span>`;
+  lruChart.appendChild(col);
+  lruFills.push(col.querySelector('.lru-fill'));
+}
+
+let camStream = null;
+let camAnimId = null;
+
+function stopAllLiveModes() {
+  if (camAnimId !== null) {
+  cancelAnimationFrame(camAnimId);
+  camAnimId = null;
+  }
+  if (camStream !== null) {
+    camStream.getTracks().forEach(track => track.stop());
+    camStream = null;
+  }
+  const btnCam = document.getElementById('btnToggleCam');
+  if (btnCam) {
+    btnCam.textContent = 'START CAM';
+    btnCam.style.background = '';
+    btnCam.style.color = '';
+  }
+  
+  if (shaderAnimId !== null) {
+    cancelAnimationFrame(shaderAnimId);
+    shaderAnimId = null;
+    btnToggleShader.textContent = 'RUN SHADER';
+    btnToggleShader.style.background = '';
+    btnToggleShader.style.color = '';
+  }
+  if (espSource !== null) {
+    espSource.close();
+    espSource = null;
+    btnToggleEsp.textContent = 'CONNECT ESP';
+    btnToggleEsp.style.background = '';
+    btnToggleEsp.style.color = '';
+  }
+}
+
+// 1. Real-Time Math Shader Evaluator
+function compileShader(exprText) {
+  try {
+    // Expose Math helpers directly so sin(), cos(), floor(), hueRG() work without "Math."
+    return new Function(
+      'x', 'y', 't', 'hueRG',
+      `const {sin, cos, tan, abs, floor, ceil, round, min, max, sqrt, pow, PI} = Math;
+       return (${exprText});`
+    );
+  } catch (err) {
+    alert('Shader syntax error: ' + err.message);
+    return null;
+  }
+}
+
+function stepShader() {
+  if (!shaderFn) return;
+  const t = shaderFrame++;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const res = shaderFn(x, y, t, hueRG);
+      const r = Math.max(0, Math.min(255, res[0] | 0));
+      const g = Math.max(0, Math.min(255, res[1] | 0));
+      frameRG[y * W + x] = (r << 8) | g;
+    }
+  }
+  runPipeline();
+  shaderAnimId = requestAnimationFrame(stepShader);
+}
+
+btnToggleShader.onclick = () => {
+  const wasRunning = shaderAnimId !== null;
+  stopAllLiveModes();
+  if (wasRunning) return;
+
+  const fn = compileShader(shaderInput.value);
+  if (!fn) return;
+  shaderFn = fn;
+  shaderFrame = 0;
+  btnToggleShader.textContent = 'STOP SHADER';
+  btnToggleShader.style.background = '#00ff44';
+  btnToggleShader.style.color = '#000';
+  stepShader();
+};
+
+// Recompile on the fly if you edit the formula while it is running
+shaderInput.addEventListener('change', () => {
+  if (shaderAnimId !== null) {
+    const fn = compileShader(shaderInput.value);
+    if (fn) shaderFn = fn;
+  }
+});
+
+// 2. Live ESP8266 Stream -> Old Decoder (deltaMask = 0) -> New Encoder Breakdown
+function decodeOldEspBase64(b64Str) {
+  const bin = atob(b64Str);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+
+  // Decode using your current ESP8266 firmware's absolute-only LRU decoder
+  const res = decodeAndStats(bytes);
+  frameRG.set(res.decoded);
+  // Re-encode with the sandbox's active delta checkboxes to inspect savings live
+  runPipeline();
+}
+
+btnToggleEsp.onclick = () => {
+  const wasConnected = espSource !== null;
+  stopAllLiveModes();
+  if (wasConnected) return;
+
+  const url = espUrlInput.value.trim();
+  espSource = new EventSource(url);
+  btnToggleEsp.textContent = 'DISCONNECT ESP';
+  btnToggleEsp.style.background = '#ffaa00';
+  btnToggleEsp.style.color = '#000';
+
+  espSource.addEventListener('display-frame', (e) => {
+    decodeOldEspBase64(e.data);
+  });
+
+  espSource.onerror = () => {
+    console.warn('ESP8266 EventSource error / reconnecting...');
+  };
+};
+
+// --- 3. WEBCAM / OBS VIRTUAL CAMERA STREAMER ---
+const camSelect = document.getElementById('camSelect');
+const btnRefreshCams = document.getElementById('btnRefreshCams');
+const btnToggleCam = document.getElementById('btnToggleCam');
+const camVideo = document.getElementById('camVideo');
+
+// Reusable offscreen 128x16 canvas for downscaling video frames
+const camScratch = document.createElement('canvas');
+camScratch.width = W;
+camScratch.height = H;
+const camCtx = camScratch.getContext('2d', { willReadFrequently: true });
+
+async function populateCameras() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+    alert('MediaDevices API unavailable (open via http://localhost or https://).');
+    return;
+  }
+  const previousId = camSelect.value;
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const videoInputs = devices.filter(d => d.kind === 'videoinput');
+
+  camSelect.innerHTML = '';
+  videoInputs.forEach((dev, idx) => {
+    const opt = document.createElement('option');
+    opt.value = dev.deviceId;
+    opt.textContent = dev.label || `Camera ${idx + 1}`;
+    camSelect.appendChild(opt);
+  });
+
+  if (previousId) camSelect.value = previousId;
+}
+
+function stepCam() {
+  if (!camStream) return;
+  if (camVideo.readyState >= camVideo.HAVE_CURRENT_DATA) {
+    camCtx.drawImage(camVideo, 0, 0, W, H);
+    const data = camCtx.getImageData(0, 0, W, H).data;
+    for (let p = 0; p < TOTAL_PX; p++) {
+      const idx = p << 2;
+      frameRG[p] = (data[idx + 0] << 8) | data[idx + 1];
+    }
+    runPipeline();
+  }
+  camAnimId = requestAnimationFrame(stepCam);
+}
+
+async function startCamera() {
+  const selectedId = camSelect.value;
+  stopAllLiveModes();
+
+  try {
+    const constraints = {
+      video: selectedId
+        ? { deviceId: { exact: selectedId }, width: { ideal: 640 }, height: { ideal: 360 } }
+        : true,
+      audio: false
+    };
+
+    camStream = await navigator.mediaDevices.getUserMedia(constraints);
+    camVideo.srcObject = camStream;
+    await camVideo.play();
+
+    // Refresh device labels now that camera permission is granted (reveals "OBS Virtual Camera")
+    await populateCameras();
+    const activeTrack = camStream.getVideoTracks()[0];
+    if (activeTrack && activeTrack.getSettings().deviceId) {
+      camSelect.value = activeTrack.getSettings().deviceId;
+    }
+
+    btnToggleCam.textContent = 'STOP CAM';
+    btnToggleCam.style.background = '#00ff44';
+    btnToggleCam.style.color = '#000';
+    stepCam();
+  } catch (err) {
+    alert('Camera error: ' + err.message);
+    stopAllLiveModes();
+  }
+}
+
+btnRefreshCams.onclick = populateCameras;
+
+btnToggleCam.onclick = () => {
+  if (camStream !== null) {
+    stopAllLiveModes();
+  } else {
+    startCamera();
+  }
+};
+
+// Hot-swap immediately if you pick a different camera (e.g. OBS Virtual Camera) while running
+camSelect.onchange = () => {
+  if (camStream !== null) startCamera();
+};
+
+// Populate camera list on load
+if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+  populateCameras();
+}
+
+
+// --- 4. STREAM CANVAS TO ESP8266 (TX MODE) ---
+const btnStreamToEsp = document.getElementById('btnStreamToEsp');
+let isStreamingToEsp = false;
+let txInFlight = false;
+let lastTxTime = 0;
+
+function getEspFrameUrl() {
+  // Derives "http://<ip>/frame" from the existing ESP SSE input ("http://<ip>/events")
+  const raw = espUrlInput.value.trim();
+  return raw.replace(/\/events\/?$/i, '') + '/frame';
+}
+
+async function pushFrameToEsp(compressedBytes) {
+  if (!isStreamingToEsp || txInFlight) return;
+
+  const now = performance.now();
+  if (now - lastTxTime < 33) return; // Cap TX at ~30 FPS
+  lastTxTime = now;
+  txInFlight = true;
+
+  try {
+    await fetch(getEspFrameUrl(), {
+      method: 'POST',
+      //headers: { 'Content-Type': 'application/octet-stream' },
+      body: compressedBytes
+    });
+  } catch (err) {
+    // Ignore transient Wi-Fi drops so the loop keeps running
+  } finally {
+    txInFlight = false;
+  }
+}
+
+btnStreamToEsp.onclick = () => {
+  isStreamingToEsp = !isStreamingToEsp;
+
+  if (isStreamingToEsp) {
+    // Avoid feedback loop if SSE RX was open, while keeping Shader/Cam running
+    if (espSource !== null) {
+      espSource.close();
+      espSource = null;
+      btnToggleEsp.textContent = 'CONNECT ESP';
+      btnToggleEsp.style.background = '';
+      btnToggleEsp.style.color = '';
+    }
+    btnStreamToEsp.textContent = 'STOP STREAM TX';
+    btnStreamToEsp.style.background = '#ff3322';
+    btnStreamToEsp.style.color = '#fff';
+    runPipeline(); // Push first frame immediately
+  } else {
+    btnStreamToEsp.textContent = 'STREAM TO ESP';
+    btnStreamToEsp.style.background = '';
+    btnStreamToEsp.style.color = '';
+  }
+};
+
+// Init
+updateBrushUI();
+renderPalette();
+loadPresetGrad();
+</script>
+</body>
+</html>

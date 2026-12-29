@@ -1,3 +1,5 @@
+#pragma GCC optimize ("O2")
+
 struct font_1b8p { const uint8_t *data; const uint16_t *pos; };
 struct font_1b16p { const uint16_t *data; const uint16_t *pos; };
 struct font_1b32p { const uint32_t *data; const uint16_t *pos; };
@@ -5,23 +7,26 @@ struct font_2b8p { const uint16_t *data; const uint16_t *pos; };
 struct font_2b16p { const uint32_t *data; const uint16_t *pos; };
 struct font_2b32p { const uint64_t *data; const uint16_t *pos; };
 
-#include "font_segoeui8p.h"
-#include "font_kouzu3x5.h"
-#include "font_kouzu4x5.h"
-#include "font_kouzu5x6.h"
-#include "font_kouzu5x8.h"
-#include "font_kouzu6x7.h"
-#include "font_kouzu6x8.h"
-#include "font_kouzu6x16.h"
-#include "font_kouzuNx5.h"
-#include "font_kouzuNx6.h"
-#include "font_kouzuNx7.h"
-#include "font_kouzuNx8.h"
-#include "font_kouzuMx8.h"
-#include "font_arab3x5.h"
-#include "font_arab5x8.h"
-#include "font_arabhari.h"
-#include "font_arabbulan.h"
+#include "fonts/font_segoeui8p.h"
+#include "fonts/font_kouzu3x5.h"
+#include "fonts/font_kouzu4x5.h"
+#include "fonts/font_kouzu5x6.h"
+#include "fonts/font_kouzu5x8.h"
+#include "fonts/font_kouzu6x7.h"
+#include "fonts/font_kouzu6x8.h"
+#include "fonts/font_kouzu6x16.h"
+#include "fonts/font_kouzuNx5.h"
+#include "fonts/font_kouzuNx6.h"
+#include "fonts/font_kouzuNx7.h"
+#include "fonts/font_kouzuNx8.h"
+#include "fonts/font_kouzuMx8.h"
+#include "fonts/font_arab3x5.h"
+#include "fonts/font_arab5x8.h"
+#include "fonts/font_arabhari.h"
+#include "fonts/font_arabbulan.h"
+#include "fonts/font_arabname.h"
+#include "fonts/icon_checklist.h"
+#include "fonts/icon_alarm.h"
 
 struct font_1b8p font_current;
 int font_bytesize = 1;
@@ -29,7 +34,20 @@ int font_bitdepth = 1;
 int font_bitmask = 0b1;
 int font_unitvalue = 0xFF;
 int font_xstrip = 1;
+int font_clipMinX = 0;
+int font_clipMaxX = CANVAS_WIDTH;
 
+void font_setClip(int minX = 0, int maxX = CANVAS_WIDTH){
+  font_clipMinX = max(0, minX);
+  font_clipMaxX = min(CANVAS_WIDTH, maxX);
+}
+
+void font_resetClip(){
+  font_clipMinX = 0;
+  font_clipMaxX = CANVAS_WIDTH;
+}
+
+// loads the font
 void font_load(const struct font_1b8p *font, int xstrip=1){
   font_current = *((struct font_1b8p*)font);
   font_bytesize = 1;
@@ -55,31 +73,121 @@ void font_load(const struct font_2b16p *font, int xstrip=3){
   font_xstrip = xstrip;
 }
 
+bool isPointerInFlash(const void* ptr) {
+    return ((uintptr_t)ptr >= 0x40200000);
+}
+
 void pixel(int x, int y, int c, int d); // set Pixel
 void (*font_pixel)(int, int, int, int) = &pixel; 
 
-int font_draw(char ch, int ox, int oy, int c=255, int d=255){
+// sets what functin is used to draw pixl for font drawing
+void font_drawfunc(void (*func)(int,int,int,int)){
+  font_pixel = func; 
+}
+
+// draw character ch, returns character width
+int IRAM_ATTR font_draw(char ch, float x, float y, int c=255, int d=255){
+  // Check for printable characters
   if( ch >= 32 && ch < 127 ){
-    int p = pgm_read_word(&font_current.pos[ch-32]);
-    int l = pgm_read_word(&font_current.pos[ch-31])-p;
-    if((ox + l)/font_xstrip < 0) return l;
-    if((ox + 0)/font_xstrip >= 128) return l;
-    for(int j=0, m=p*font_bytesize; j<l; j++, ox++){
+    // Font pointer and length
+    int o = pgm_read_word(&font_current.pos[ch-32]);
+    int l = pgm_read_word(&font_current.pos[ch-31])-o;
+    int m = font_bytesize*8;
+    // Boundary check within clip region
+    int ox = (int)x - (x < (int)x);
+    if((ox + l)/font_xstrip < font_clipMinX) return l;
+    if((ox + 0)/font_xstrip >= font_clipMaxX) return l;
+    int oy = (int)y - (y < (int)y);
+    int fx = x*256-ox*256;
+    int fy = y*256-oy*256;
+    uint32_t alpha_scale = font_unitvalue * (d + 1);
+
+    for(int j=0, i=o*font_bytesize; j<=l; j++, ox++){
       if( ( ox % font_xstrip ) == 0 ){
-        for(int z=0, n=0; z<font_bytesize; z++){
-          int b = pgm_read_byte(&font_current.data[m++]);
-          for(int k=0; k<8; k+=font_bitdepth, n++){
+        int oxr = ox/font_xstrip;
+        if (oxr < font_clipMinX) { i += font_bytesize; continue; }
+        if (oxr >= font_clipMaxX) break;
+
+        if( fy ){
+          // Full 2D bilinear (fx + fy)
+          uint32_t a = 0;
+          uint32_t b = 0;
+          int n = 0;
+          for(int z=0; z<font_bytesize; z++, i++){
+            a = ( a >> 8 ) | ((j>0?pgm_read_byte(&font_current.data[i-font_bytesize]):0)<<24);
+            b = ( b >> 8 ) | ((j<l?pgm_read_byte(&font_current.data[i              ]):0)<<24);
+          }
+          a >>= 32 - m;
+          b >>= 32 - m;
+          for(int k=0; k<=m; k+=font_bitdepth, n++){
+            int p = k>0?(( a >> (k-font_bitdepth) ) & font_bitmask):0;
+            int q = k>0?(( b >> (k-font_bitdepth) ) & font_bitmask):0;
+            int v = k<m?(( a >> (k              ) ) & font_bitmask):0;
+            int w = k<m?(( b >> (k              ) ) & font_bitmask):0;
+            if( w + v + p + q ){
+              p = p * alpha_scale >> 8;
+              q = q * alpha_scale >> 8;
+              v = v * alpha_scale >> 8;
+              w = w * alpha_scale >> 8;
+              q = ( q * (256-fx) + p * fx ) >> 8;
+              w = ( w * (256-fx) + v * fx ) >> 8;
+              w = ( w * (256-fy) + q * fy ) >> 8;
+              (*font_pixel)(oxr,oy+n,c,w);
+            }
+          }
+        }
+        else if( fx ){
+          // Fast 1D horizontal sub-pixel (fy == 0)
+          uint32_t a = 0;
+          uint32_t b = 0;
+          int n = 0;
+          switch((font_bytesize-1)&3){
+            case 0:
+              a = (j > 0 ? pgm_read_byte(&font_current.data[i-1]) : 0) << 24;
+              b = (j < l ? pgm_read_byte(&font_current.data[i  ]) : 0) << 24;
+              i += 1; break;
+            case 1:
+              a = (j > 0 ? pgm_read_word_unaligned(&font_current.data[i-2]) : 0) << 16;
+              b = (j < l ? pgm_read_word_unaligned(&font_current.data[i  ]) : 0) << 16;
+              i += 2; break;
+            case 3:
+              a = (j > 0 ? pgm_read_dword_unaligned(&font_current.data[i-4]) : 0);
+              b = (j < l ? pgm_read_dword_unaligned(&font_current.data[i  ]) : 0);
+              i += 4; break;
+          }
+          a >>= 32 - m;
+          b >>= 32 - m;
+          int fx_inv = 256 - fx;
+          for(int k=0; k<m; k+=font_bitdepth, n++){
+            int v = ( a >> k ) & font_bitmask;
+            int w = ( b >> k ) & font_bitmask;
+            if( v | w ){
+              uint32_t out = ((uint32_t)(w * fx_inv + v * fx) * alpha_scale) >> 16;
+              (*font_pixel)(oxr,oy+n,c,out);
+            }
+          }
+        }
+        else {
+          // Fastest integer-aligned path (fx == 0 && fy == 0)
+          uint32_t b = 0;
+          int n = 0;
+          switch((font_bytesize-1)&3){
+            case 0: b = (j < l ? pgm_read_byte(&font_current.data[i]) : 0) << 24; i += 1; break;
+            case 1: b = (j < l ? pgm_read_word_unaligned(&font_current.data[i]) : 0) << 16; i += 2; break;
+            case 3: b = (j < l ? pgm_read_dword_unaligned(&font_current.data[i]) : 0); i += 4; break;
+          }
+          b >>= 32 - m;
+          for(int k=0; k<m; k+=font_bitdepth, n++){
             int w = ( b >> k ) & font_bitmask;
             if( w ){
-              w = font_unitvalue * w * (d+1) >> 8;
-              (*font_pixel)(ox/font_xstrip,oy+n,c,w);
-              //pixel(ox/font_xstrip,oy+n,c,w);
+              w = w * alpha_scale >> 8;
+              (*font_pixel)(oxr,oy+n,c,w);
             }
           }
         }
       }
       else {
-        m += font_bytesize;
+        i += font_bytesize;
       } 
     }
     return l;
@@ -88,31 +196,29 @@ int font_draw(char ch, int ox, int oy, int c=255, int d=255){
   }
 }
 
-void font_drawfunc(void (*func)(int,int,int,int)){
-  font_pixel = func; 
-}
-
-int font_text(const char *s, int ox, int oy, int c=255, int d=255){
-  int x = 0;
-  for(int i=0, ch; ch = s[i]; i++){
+// draw string with direct arguments passed, returns string width
+int IRAM_ATTR font_text(const char *s, float ox, float oy, int c=255, int d=255){
+  int x = 0, ix = (int)ox;
+  bool inflash = isPointerInFlash(s); 
+  for(int i=0, ch; ch = inflash?pgm_read_byte(&s[i]):s[i]; i++){
     x += font_draw ( ch, ox+x, oy, c, d); 
-    if( ( ox + x ) / font_xstrip >= 128) break;
+    if( ( ix + x ) / font_xstrip >= font_clipMaxX) break;
   }
   return x;
 }
 
 struct font_drawargs{
   const char *string;
-  int offset_x;
-  int offset_y;
+  float offset_x;
+  float offset_y;
   int color_v;
   int blend_v;
 };
 
 struct font_drawargs font_drawarg(
   const char *string,
-  int offset_x = 0,
-  int offset_y = 0,
+  float offset_x = 0,
+  float offset_y = 0,
   int color_v = 255,
   int blend_v = 255
   ){
@@ -120,6 +226,10 @@ struct font_drawargs font_drawarg(
     string, offset_x, offset_y, color_v, blend_v
   }; 
   return args;
+}
+
+int font_string(struct font_drawargs a){
+  return font_text(a.string, a.offset_x, a.offset_y, a.color_v, a.blend_v);
 }
 
 float font_zerof(float t){ return 0; }
@@ -147,17 +257,13 @@ struct font_motionargs font_motionarg(
   return args;
 }
 
-
-int font_string(struct font_drawargs a){
-  return font_text(a.string, a.offset_x, a.offset_y, a.color_v, a.blend_v);
-}
-
 int font_string_motion(struct font_drawargs a, struct font_motionargs b){
-  int x = 0;
-  for(int i=0, ch; ch = a.string[i]; i++){
+  int x = 0; 
+  bool inflash = isPointerInFlash(a.string);
+  for(int i=0, ch; ch = inflash?pgm_read_byte(&a.string[i]):a.string[i]; i++){
     float ts = b.t_start-b.t_interval*i;
-    int ox = a.offset_x + b.t_func_x(ts) + x;
-    int oy = a.offset_y + b.t_func_y(ts);
+    float ox = a.offset_x + b.t_func_x(ts) + x;
+    float oy = a.offset_y + b.t_func_y(ts);
     int c  = a.color_v + b.t_func_c(ts);
     int d  = a.blend_v + b.t_func_d(ts);
     x += font_draw ( ch, ox, oy, c, d);
@@ -166,8 +272,9 @@ int font_string_motion(struct font_drawargs a, struct font_motionargs b){
 }
 
 int font_width(const char *s){
-  int x = 0;
-  for(int i=0, ch; ch = s[i]; i++){
+  int x = 0; 
+  bool inflash = isPointerInFlash(s);
+  for(int i=0, ch; ch = inflash?pgm_read_byte(&s[i]):s[i]; i++){
     if( ch >= 32 && ch < 127 ){
       int p = pgm_read_word(&font_current.pos[ch-32]);
       x += pgm_read_word(&font_current.pos[ch-31])-p;

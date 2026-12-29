@@ -1,0 +1,1196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RG88 Codec v2 Sandbox (128x16)</title>
+<style>
+  :root {
+    --bg: #080808;
+    --panel: #111;
+    --border: #333;
+    --green: #00ff44;
+    --amber: #ffaa00;
+    --cyan: #00e5ff;
+    --red: #ff3322;
+    --text: #e0e0e0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Courier New", Courier, "Lucida Console", monospace;
+    font-weight: bold;
+  }
+  h2 {
+    margin: 0 0 12px 0;
+    color: var(--amber);
+    font-size: 18px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+  .section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 12px;
+    margin-bottom: 14px;
+  }
+  .label-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--amber);
+  }
+  .canvas-wrap {
+    position: relative;
+    display: inline-block;
+    border: 3px outset #666;
+    background: #000;
+    line-height: 0;
+    max-width: 100%;
+  }
+  canvas {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    display: block;
+    max-width: 100%;
+    height: auto;
+    cursor: crosshair;
+  }
+  #mainCanvas {
+    width: 896px;
+    height: 112px;
+  }
+  #rawVisCanvas {
+    width: 512px;
+    height: 128px;
+    cursor: default;
+  }
+  .controls-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 10px;
+    align-items: center;
+    font-size: 13px;
+  }
+  .control-box {
+    background: #0a0a0a;
+    border: 1px solid #2a2a2a;
+    padding: 7px 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  button, label.file-btn {
+    background: #222;
+    color: var(--green);
+    border: 1px solid var(--green);
+    padding: 4px 9px;
+    font-family: inherit;
+    font-weight: bold;
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+  }
+  button:hover, label.file-btn:hover {
+    background: var(--green);
+    color: #000;
+  }
+  input[type="file"] { display: none; }
+  input[type="range"] {
+    accent-color: var(--amber);
+    width: 90px;
+    vertical-align: middle;
+  }
+  .swatch-preview {
+    width: 22px;
+    height: 22px;
+    border: 1px solid #fff;
+    display: inline-block;
+  }
+  .palette-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .swatch {
+    width: 20px;
+    height: 20px;
+    border: 1px solid #555;
+    cursor: pointer;
+  }
+  .bottom-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-start;
+  }
+
+  /* 16-slot LRU + RAW Bar Chart */
+  #lruWrap {
+    width: 518px;
+    max-width: 100%;
+    margin-top: 8px;
+    border: 3px outset #666;
+    background: #000;
+    padding: 6px 6px 4px 6px;
+  }
+  #lruChart {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 3px;
+    height: 76px;
+    width: 100%;
+  }
+  .lru-col {
+    flex: 1;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .lru-track {
+    width: 100%;
+    flex: 1;
+    background: #0d0d0d;
+    border: 1px solid #1f331f;
+    display: flex;
+    align-items: flex-end;
+  }
+  .lru-fill {
+    width: 100%;
+    height: 0%;
+    background: var(--green);
+  }
+  /* Dividers after index 3 (2bp), 7 (3bp), and 15 (4bp -> RAW) */
+  .lru-col:nth-child(4) .lru-track,
+  .lru-col:nth-child(8) .lru-track,
+  .lru-col:nth-child(16) .lru-track {
+    border-right-color: var(--amber);
+  }
+  .lru-col:nth-child(17) .lru-fill {
+    background: var(--red);
+  }
+  .lru-col:nth-child(17) .lru-idx {
+    color: var(--amber);
+  }
+  .lru-idx {
+    font-size: 9px;
+    color: #888;
+    margin-top: 2px;
+    line-height: 1;
+  }
+
+  /* Teletext Diagnostic Table */
+  #diag {
+    display: inline-grid;
+    grid-template-columns: auto minmax(165px, auto) 120px 44px;
+    column-gap: 10px;
+    row-gap: 6px;
+    align-items: center;
+    background: #000;
+    border: 1px solid #444;
+    padding: 10px 14px;
+    color: var(--green);
+    font-size: 13px;
+    letter-spacing: 0.5px;
+  }
+  .delta-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    padding: 2px 6px;
+    border: 1px solid #444;
+    background: #141414;
+    color: #888;
+    cursor: pointer;
+    user-select: none;
+  }
+  .delta-toggle input {
+    margin: 0;
+    accent-color: var(--amber);
+    cursor: pointer;
+  }
+  .delta-toggle.on {
+    border-color: var(--amber);
+    color: var(--amber);
+    background: #1f1700;
+  }
+  .delta-toggle.cyan-on {
+    border-color: var(--cyan);
+    color: var(--cyan);
+    background: #001f24;
+  }
+  .delta-spacer {
+    font-size: 11px;
+    color: #666;
+    text-align: center;
+  }
+  .bar-bg {
+    width: 120px;
+    height: 11px;
+    background-color: #000;
+    border: 1px solid var(--green);
+  }
+  .bar-fill {
+    height: 100%;
+    width: 0%;
+    background-color: var(--green);
+  }
+  .badge-ok { color: #000; background: var(--green); padding: 2px 6px; font-size: 11px; }
+  .badge-err { color: #fff; background: var(--red); padding: 2px 6px; font-size: 11px; }
+</style>
+</head>
+<body>
+
+  <h2>RG88 Codec v2 Sandbox — Inline Delta, 16-LRU &amp; Temporal Additive</h2>
+
+  <div class="section">
+    <div class="label-row">
+      <span>SOURCE CANVAS (128x16 RG88 — CLICK &amp; DRAG TO DRAW)</span>
+      <span id="verifyBadge" class="badge-ok">LOSSLESS VERIFIED</span>
+    </div>
+
+    <div class="canvas-wrap">
+      <canvas id="mainCanvas" width="128" height="16"></canvas>
+    </div>
+
+    <div class="controls-grid">
+      <div class="control-box">
+        <label class="file-btn">
+          UPLOAD IMAGE
+          <input type="file" id="imgUpload" accept="image/*">
+        </label>
+        <button id="btnPresetGrad">PRESET: hueRG</button>
+        <button id="btnPresetText">PRESET: TEXT</button>
+        <button id="btnPresetNoise">PRESET: NOISE</button>
+        <button id="btnClear">CLEAR</button>
+      </div>
+
+      <div class="control-box">
+        <span class="swatch-preview" id="brushPreview"></span>
+        <label style="color:#ff5544;">R:<input type="range" id="sliderR" min="0" max="255" value="255"><span id="valR">255</span></label>
+        <label style="color:#44ff55;">G:<input type="range" id="sliderG" min="0" max="255" value="180"><span id="valG">180</span></label>
+        <button id="btnAddSwatch">+PAL</button>
+        <select id="brushSize" style="background:#222;color:#0f0;border:1px solid #0f0;font-family:inherit;">
+          <option value="1">1x1</option>
+          <option value="2">2x2</option>
+          <option value="3">3x3</option>
+        </select>
+      </div>
+
+      <div class="control-box">
+        <div class="palette-list" id="paletteList"></div>
+      </div>
+
+      <!-- Shader + ESP SSE + Webcam -->
+      <div class="control-box" style="width: 100%;">
+        <span style="color:#ffaa00;">SHADER:</span>
+        <input type="text" id="shaderExpr"
+               value="[128+127*sin(x/16+t/16), 128+127*sin(y/8+t/11)]"
+               style="flex: 1; min-width: 240px; background:#000; color:#00ff44; border:1px solid #444; padding:4px 6px; font-family:inherit; font-size:12px;">
+        <button id="btnToggleShader">RUN SHADER</button>
+
+        <span style="color:#ffaa00;">CAM:</span>
+        <select id="camSelect" style="max-width: 180px; background:#000; color:#00ff44; border:1px solid #444; padding:4px 6px; font-family:inherit; font-size:12px;">
+          <option value="">-- Camera --</option>
+        </select>
+        <button id="btnToggleCam">START CAM</button>
+        <video id="camVideo" autoplay playsinline muted style="display:none;"></video>
+
+        <span style="color:#ffaa00;">ESP:</span>
+        <input type="text" id="espUrl" value="http://192.168.4.1/events"
+               style="width: 175px; background:#000; color:#00ff44; border:1px solid #444; padding:4px 6px; font-family:inherit; font-size:12px;">
+        <button id="btnStreamToEsp">STREAM TO ESP</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="bottom-grid">
+      <div>
+        <div class="label-row">
+          <span>RAW COMPRESSED STREAM (128x32 RG88 VIEW)</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="rawVisCanvas" width="128" height="32"></canvas>
+        </div>
+        <div id="lruWrap">
+          <div style="display:flex; justify-content:space-between; font-size:11px; color:#ffaa00; margin-bottom:4px;">
+            <span>16-ENTRY LRU DISTRIBUTION (0..15 + RAW)</span>
+            <span id="lruMaxLabel">PEAK: 0%</span>
+          </div>
+          <div id="lruChart"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="label-row">
+          <span>CODEC v2 DIAGNOSTICS &amp; MODE TOGGLES</span>
+        </div>
+        <div id="diag">
+          <!-- Size -->
+          <span class="delta-spacer">[4096B RAW]</span>
+          <span id="lbl-size">size: 0 bytes</span>
+          <div class="bar-bg"><div id="bar-size" class="bar-fill"></div></div>
+          <span id="pct-size">0%</span>
+
+          <!-- Temporal Additive Mode (0x00 0x05) -->
+          <label class="delta-toggle" id="tog-wrap-add" title="0x00 0x05: Temporal Additive Mode vs Previous Frame">
+            <input type="checkbox" id="opt-additive"> + ADDITIVE
+          </label>
+          <span id="lbl-seek">seek: 0 pixels</span>
+          <div class="bar-bg"><div id="bar-seek" class="bar-fill" style="background:#00e5ff;"></div></div>
+          <span id="pct-seek">0%</span>
+
+          <!-- VLQ Seek on Zero Diff (0x00 0x80) -->
+          <label class="delta-toggle" id="tog-wrap-seek" title="0x00 0x80 VLQ: Skip unchanged runs in Additive Mode">
+            <input type="checkbox" id="opt-seek" checked> &raquo; VLQ SEEK
+          </label>
+          <span id="lbl-raw">raw(1-3): 0 px</span>
+          <div class="bar-bg"><div id="bar-raw" class="bar-fill"></div></div>
+          <span id="pct-raw">0%</span>
+
+          <!-- Inline 1B/2B Delta (01rrrggg / 0010rrrr rrgggggg) -->
+          <label class="delta-toggle on" id="tog-wrap-inline" title="Enable 1B (01rrrggg) & 2B (0010rrrrrrgggggg) inline deltas">
+            <input type="checkbox" id="opt-inline" checked> &plusmn;1B/2B &Delta;
+          </label>
+          <span id="lbl-idelta">1B/2B &Delta;: 0 px</span>
+          <div class="bar-bg"><div id="bar-idelta" class="bar-fill"></div></div>
+          <span id="pct-idelta">0%</span>
+
+          <!-- Tier 0: RLE (0000nnnn / 0001nnnn VLQ) -->
+          <label class="delta-toggle" id="tog-wrap-0" title="0x00 0x20 (Abs) / 0x00 0x30 (Delta RLE)">
+            <input type="checkbox" id="delta-0"> &Delta; RUN
+          </label>
+          <span id="lbl-run">run: 0 pixels</span>
+          <div class="bar-bg"><div id="bar-run" class="bar-fill"></div></div>
+          <span id="pct-run">0%</span>
+
+          <!-- Tier 1: 4bp (0011aaaa, 16-entry LRU) -->
+          <label class="delta-toggle" id="tog-wrap-1" title="0x00 0x21 (Abs) / 0x00 0x31 (Delta 4bp)">
+            <input type="checkbox" id="delta-1"> &Delta; 4BP
+          </label>
+          <span id="lbl-4bp">4bp(16): 0 px</span>
+          <div class="bar-bg"><div id="bar-4bp" class="bar-fill"></div></div>
+          <span id="pct-4bp">0%</span>
+
+          <!-- Tier 2: 3bp (10aaabbb, 8-entry LRU) -->
+          <label class="delta-toggle" id="tog-wrap-2" title="0x00 0x22 (Abs) / 0x00 0x32 (Delta 3bp)">
+            <input type="checkbox" id="delta-2"> &Delta; 3BP
+          </label>
+          <span id="lbl-3bp">3bp(8): 0 px</span>
+          <div class="bar-bg"><div id="bar-3bp" class="bar-fill"></div></div>
+          <span id="pct-3bp">0%</span>
+
+          <!-- Tier 3: 2bp (11aabbcc, 4-entry LRU) -->
+          <label class="delta-toggle" id="tog-wrap-3" title="0x00 0x23 (Abs) / 0x00 0x33 (Delta 2bp)">
+            <input type="checkbox" id="delta-3"> &Delta; 2BP
+          </label>
+          <span id="lbl-2bp">2bp(4): 0 px</span>
+          <div class="bar-bg"><div id="bar-2bp" class="bar-fill"></div></div>
+          <span id="pct-2bp">0%</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const W = 128;
+const H = 16;
+const TOTAL_PX = W * H; // 2048
+
+const mainCanvas = document.getElementById('mainCanvas');
+const mainCtx = mainCanvas.getContext('2d');
+const rawVisCanvas = document.getElementById('rawVisCanvas');
+const rawVisCtx = rawVisCanvas.getContext('2d');
+
+const frameRG = new Uint16Array(TOTAL_PX);
+const prevFrameRG = new Uint16Array(TOTAL_PX); // Reference buffer for temporal additive mode
+
+let brushR = 255;
+let brushG = 180;
+let isDrawing = false;
+
+const palette = [
+  [0, 0], [255, 0], [0, 255], [255, 255],
+  [255, 180], [255, 96], [180, 255], [96, 255],
+  [64, 0], [0, 64], [128, 128], [32, 16]
+];
+
+// --- RG88 & Signed Wrap-Around Helpers ---
+function packDelta(px, prev) {
+  const dR = ((px >> 8) - (prev >> 8)) & 0xFF;
+  const dG = ((px & 0xFF) - (prev & 0xFF)) & 0xFF;
+  return (dR << 8) | dG;
+}
+
+function applyDelta(prev, delta) {
+  const r = ((prev >> 8) + (delta >> 8)) & 0xFF;
+  const g = ((prev & 0xFF) + (delta & 0xFF)) & 0xFF;
+  return (r << 8) | g;
+}
+
+function toSigned8(u8) {
+  return (u8 & 0x80) ? (u8 - 256) : u8;
+}
+
+function hueRG(c, h) {
+  const sign = (h >> 9) & 1;
+  h = ((h ^ (-sign)) & 511) + sign;
+  const r = (c * Math.min(512 - h, 256)) >> 8;
+  const g = (c * Math.min(h, 256)) >> 8;
+  return ((r & 0xFF) << 8) | (g & 0xFF);
+}
+
+// --- VLQ Helpers (MSB-first 7-bit chunks, Q = 0x80 continuation bit) ---
+function pushVLQ(out, value) {
+  const chunks = [];
+  chunks.push(value & 0x7F);
+  value >>>= 7;
+  while (value > 0) {
+    chunks.push((value & 0x7F) | 0x80);
+    value >>>= 7;
+  }
+  for (let k = chunks.length - 1; k >= 0; k--) {
+    out.push(chunks[k]);
+  }
+}
+
+// Long RLE: 0001nnnn Qnnnnnnn... encodes count = 16 + ((n0 << (7*m)) | vlq)
+function pushLongRLE(out, count) {
+  const rem = count - 16; // >= 0
+  const vlqBytes = [];
+  let v = rem;
+  vlqBytes.push(v & 0x7F);
+  v >>>= 7;
+  while (v > 15) {
+    vlqBytes.push((v & 0x7F) | 0x80);
+    v >>>= 7;
+  }
+  // v is now in 0..15, fits in 0001nnnn
+  out.push(0x10 | (v & 0x0F));
+  for (let k = vlqBytes.length - 1; k >= 0; k--) {
+    out.push(vlqBytes[k]);
+  }
+}
+
+// --- Render Source Canvas ---
+function renderMainCanvas() {
+  const img = mainCtx.createImageData(W, H);
+  for (let p = 0; p < TOTAL_PX; p++) {
+    const rg = frameRG[p];
+    const idx = p << 2;
+    img.data[idx + 0] = (rg >> 8) & 0xFF;
+    img.data[idx + 1] = rg & 0xFF;
+    img.data[idx + 2] = 0;
+    img.data[idx + 3] = 255;
+  }
+  mainCtx.putImageData(img, 0, 0);
+}
+
+// --- V2 ENCODER ---
+function encodeFrameV2(currentCanvas, baseCanvas, opts) {
+  const out = [];
+  const { deltaMask, additive, useSeek, useInlineDelta } = opts;
+
+  // Build stream target: either absolute pixels or temporal delta vs baseCanvas
+  const src = new Uint16Array(TOTAL_PX);
+  if (additive) {
+    out.push(0x00, 0x05); // Enable additive mode
+    for (let p = 0; p < TOTAL_PX; p++) {
+      src[p] = packDelta(currentCanvas[p], baseCanvas[p]);
+    }
+  } else {
+    src.set(currentCanvas);
+  }
+
+  // Enable requested delta-encoding tiers (0x30..0x33)
+  for (let t = 0; t < 4; t++) {
+    if ((deltaMask >> t) & 1) {
+      out.push(0x00, 0x30 + t);
+    }
+  }
+
+  const absCache = new Uint16Array(16);
+  const deltaCache = new Uint16Array(16);
+  let lastPixel = 0;
+  let lastDelta = 0;
+
+  let i = 0;
+  while (i < TOTAL_PX) {
+    // 0. Temporal Seek: in Additive Mode, skip runs of unchanged pixels (src[p] === 0)
+    if (additive && useSeek && src[i] === 0) {
+      let zRun = 0;
+      while (i + zRun < TOTAL_PX && src[i + zRun] === 0) zRun++;
+      if (zRun >= 3) {
+        out.push(0x00, 0x80); // Seek relative forward
+        pushVLQ(out, zRun);
+        i += zRun;
+        continue;
+      }
+    }
+
+    // 1. RLE (Tier 0: 0000nnnn for 4..15, 0001nnnn Qnnnnnnn for 16+)
+    const isDeltaRLE = (deltaMask & 1) !== 0;
+    let run = 0;
+    let simPx = lastPixel;
+
+    if (isDeltaRLE) {
+      while (i + run < TOTAL_PX) {
+        const nextSim = applyDelta(simPx, lastDelta);
+        if (src[i + run] === nextSim) {
+          simPx = nextSim;
+          run++;
+        } else {
+          break;
+        }
+      }
+    } else {
+      while (i + run < TOTAL_PX && src[i + run] === lastPixel) {
+        run++;
+      }
+    }
+
+    if (run >= 4) {
+      if (run <= 15) {
+        out.push(run & 0x0F); // 0000nnnn
+      } else {
+        pushLongRLE(out, run); // 0001nnnn Qnnnnnnn
+      }
+      if (isDeltaRLE) lastPixel = simPx;
+      else lastDelta = 0;
+      i += run;
+      continue;
+    }
+
+    // 2. Lookahead up to 3 pixels for 2bp (3px), 3bp (2px), 4bp (1px)
+    const n = Math.min(TOTAL_PX - i, 3);
+    const px = new Uint16Array(n);
+    const offAbs = new Int8Array(n);
+    const offDel = new Int8Array(n);
+
+    const tmpAbs = new Uint16Array(absCache);
+    const tmpDel = new Uint16Array(deltaCache);
+    let tmpLastPx = lastPixel;
+
+    for (let k = 0; k < n; k++) {
+      const curPx = src[i + k];
+      const curDel = packDelta(curPx, tmpLastPx);
+      px[k] = curPx;
+
+      let aIdx = -1;
+      for (let j = 0; j < 16; j++) {
+        if (tmpAbs[j] === curPx) { aIdx = j; break; }
+      }
+      offAbs[k] = aIdx;
+      if (aIdx >= 0) {
+        for (let j = aIdx; j > 0; j--) tmpAbs[j] = tmpAbs[j - 1];
+        tmpAbs[0] = curPx;
+      } else {
+        for (let j = 15; j > 0; j--) tmpAbs[j] = tmpAbs[j - 1];
+        tmpAbs[0] = curPx;
+      }
+
+      let dIdx = -1;
+      for (let j = 0; j < 16; j++) {
+        if (tmpDel[j] === curDel) { dIdx = j; break; }
+      }
+      offDel[k] = dIdx;
+      if (dIdx >= 0) {
+        for (let j = dIdx; j > 0; j--) tmpDel[j] = tmpDel[j - 1];
+        tmpDel[0] = curDel;
+      } else {
+        for (let j = 15; j > 0; j--) tmpDel[j] = tmpDel[j - 1];
+        tmpDel[0] = curDel;
+      }
+
+      tmpLastPx = curPx;
+    }
+
+    const getTierOff = (t) => ((deltaMask >> t) & 1) ? offDel : offAbs;
+    const fits = (t, count, limit) => {
+      if (n < count) return false;
+      const arr = getTierOff(t);
+      for (let k = 0; k < count; k++) {
+        if (arr[k] < 0 || arr[k] >= limit) return false;
+      }
+      return true;
+    };
+
+    let consumed = 0;
+    let usedTier = -1; // -1 = literal/inline pixel, 1 = 4bp, 2 = 3bp, 3 = 2bp
+
+    // Tier 3: 2bp (3 pixels from top 4 LRU -> 11aabbcc)
+    if (fits(3, 3, 4)) {
+      const o = getTierOff(3);
+      out.push(0xC0 | (o[0] << 4) | (o[1] << 2) | o[2]);
+      consumed = 3;
+      usedTier = 3;
+    }
+    // Tier 2: 3bp (2 pixels from top 8 LRU -> 10aaabbb)
+    else if (fits(2, 2, 8)) {
+      const o = getTierOff(2);
+      out.push(0x80 | (o[0] << 3) | o[1]);
+      consumed = 2;
+      usedTier = 2;
+    }
+    // Tier 1: 4bp (1 pixel from 16 LRU -> 0011aaaa)
+    else if (fits(1, 1, 16)) {
+      const o = getTierOff(1);
+      out.push(0x30 | o[0]);
+      consumed = 1;
+      usedTier = 1;
+    }
+    // Literal / Inline Delta Fallback (1 pixel)
+    else {
+      const curPx = px[0];
+      const curDel = packDelta(curPx, lastPixel);
+      const sR = toSigned8((curDel >> 8) & 0xFF);
+      const sG = toSigned8(curDel & 0xFF);
+
+      if (useInlineDelta && sR >= -4 && sR <= 3 && sG >= -4 && sG <= 3) {
+        // 1-byte inline delta: 01rrrggg
+        out.push(0x40 | ((sR & 0x07) << 3) | (sG & 0x07));
+      } else if (sG === 0) {
+        // 1-byte raw R only: 00000001 rrrrrrrr
+        out.push(0x01, (curPx >> 8) & 0xFF);
+      } else if (sR === 0) {
+        // 1-byte raw G only: 00000010 gggggggg
+        out.push(0x02, curPx & 0xFF);
+      } else if (useInlineDelta && sR >= -32 && sR <= 31 && sG >= -32 && sG <= 31) {
+        // 2-byte inline delta: 0010rrrr rrgggggg
+        const pack12 = ((sR & 0x3F) << 6) | (sG & 0x3F);
+        out.push(0x20 | ((pack12 >> 8) & 0x0F), pack12 & 0xFF);
+      } else {
+        // 2-byte raw R & G: 00000011 rrrrrrrr gggggggg
+        out.push(0x03, (curPx >> 8) & 0xFF, curPx & 0xFF);
+      }
+      consumed = 1;
+      usedTier = -1;
+    }
+
+    // Commit state updates deterministically
+    for (let k = 0; k < consumed; k++) {
+      const curPx = px[k];
+      const curDel = packDelta(curPx, lastPixel);
+
+      if (usedTier === -1) {
+        for (let j = 15; j > 0; j--) {
+          absCache[j] = absCache[j - 1];
+          deltaCache[j] = deltaCache[j - 1];
+        }
+        absCache[0] = curPx;
+        deltaCache[0] = curDel;
+      } else if ((deltaMask >> usedTier) & 1) {
+        const idx = offDel[k];
+        for (let j = idx; j > 0; j--) deltaCache[j] = deltaCache[j - 1];
+        deltaCache[0] = curDel;
+      } else {
+        const idx = offAbs[k];
+        for (let j = idx; j > 0; j--) absCache[j] = absCache[j - 1];
+        absCache[0] = curPx;
+      }
+
+      lastDelta = curDel;
+      lastPixel = curPx;
+    }
+
+    i += consumed;
+  }
+
+  return new Uint8Array(out);
+}
+
+// --- V2 DECODER & DIAGNOSTIC TRACKER ---
+function decodeAndStatsV2(bytes, baseCanvas) {
+  const decoded = new Uint16Array(baseCanvas); // Starts from baseCanvas for additive seeks
+  const absCache = new Uint16Array(16);
+  const deltaCache = new Uint16Array(16);
+  let deltaMask = 0;
+  let additiveMode = false;
+  let lastPixel = 0;
+  let lastDelta = 0;
+
+  let statSeek = 0, statRaw = 0, statIDelta = 0, statRun = 0;
+  let stat4bp = 0, stat3bp = 0, stat2bp = 0;
+  const lruHits = new Uint16Array(17); // 0..15 = LRU slots, 16 = RAW escapes
+
+  let p = 0, i = 0;
+
+  const readVLQ = () => {
+    let val = 0;
+    while (i < bytes.length) {
+      const b = bytes[i++];
+      val = (val << 7) | (b & 0x7F);
+      if ((b & 0x80) === 0) break;
+    }
+    return val;
+  };
+
+  const pushPx = (streamPx) => {
+    if (p < TOTAL_PX) {
+      decoded[p] = additiveMode ? applyDelta(baseCanvas[p], streamPx) : streamPx;
+    }
+    lastPixel = streamPx;
+    p++;
+  };
+
+  const insertBothCaches = (streamPx) => {
+    const del = packDelta(streamPx, lastPixel);
+    for (let j = 15; j > 0; j--) {
+      absCache[j] = absCache[j - 1];
+      deltaCache[j] = deltaCache[j - 1];
+    }
+    absCache[0] = streamPx;
+    deltaCache[0] = del;
+    lastDelta = del;
+    pushPx(streamPx);
+  };
+
+  const touch = (arr, off) => {
+    const val = arr[off];
+    for (let j = off; j > 0; j--) arr[j] = arr[j - 1];
+    arr[0] = val;
+    return val;
+  };
+
+  const decodeTier = (tier, off) => {
+    lruHits[off]++;
+    if ((deltaMask >> tier) & 1) {
+      const d = touch(deltaCache, off);
+      const px = applyDelta(lastPixel, d);
+      lastDelta = d;
+      pushPx(px);
+    } else {
+      const px = touch(absCache, off);
+      lastDelta = packDelta(px, lastPixel);
+      pushPx(px);
+    }
+  };
+
+  const runPixels = (count) => {
+    for (let j = 0; j < count && p < TOTAL_PX; j++) {
+      if (deltaMask & 1) {
+        pushPx(applyDelta(lastPixel, lastDelta));
+      } else {
+        lastDelta = 0;
+        pushPx(lastPixel);
+      }
+    }
+    statRun += count;
+  };
+
+  while (i < bytes.length && p < TOTAL_PX) {
+    const ctrl = bytes[i++];
+
+    if (ctrl === 0x00) {
+      const cmd = bytes[i++];
+      if (cmd === 0x00 || cmd === 0x01 || cmd === 0x02 || cmd === 0x03) {
+        // NOP / Frame start / Frame finish
+      } else if (cmd === 0x04) {
+        additiveMode = false;
+      } else if (cmd === 0x05) {
+        additiveMode = true;
+      } else if (cmd === 0x80) {
+        const step = readVLQ();
+        p = Math.min(TOTAL_PX, p + step);
+        statSeek += step;
+      } else if (cmd === 0x81) {
+        const step = readVLQ();
+        p = Math.max(0, p - step);
+      } else if (cmd === 0x82) {
+        p = Math.min(TOTAL_PX, readVLQ());
+      } else if (cmd >= 0x20 && cmd <= 0x23) {
+        deltaMask &= ~(1 << (cmd - 0x20));
+      } else if (cmd >= 0x30 && cmd <= 0x33) {
+        deltaMask |= (1 << (cmd - 0x30));
+      }
+    }
+    // 00000001 rrrrrrrr : 1px raw R only
+    else if (ctrl === 0x01) {
+      const r = bytes[i++];
+      const px = (r << 8) | (lastPixel & 0xFF);
+      insertBothCaches(px);
+      statRaw += 1;
+      lruHits[16] += 1;
+    }
+    // 00000010 gggggggg : 1px raw G only
+    else if (ctrl === 0x02) {
+      const g = bytes[i++];
+      const px = (lastPixel & 0xFF00) | g;
+      insertBothCaches(px);
+      statRaw += 1;
+      lruHits[16] += 1;
+    }
+    // 00000011 rrrrrrrr gggggggg : 1px raw R & G
+    else if (ctrl === 0x03) {
+      const px = (bytes[i++] << 8) | bytes[i++];
+      insertBothCaches(px);
+      statRaw += 1;
+      lruHits[16] += 1;
+    }
+    // 0000nnnn (4..15) : Short RLE
+    else if (ctrl < 0x10) {
+      runPixels(ctrl);
+    }
+    // 0001nnnn Qnnnnnnn : Long VLQ RLE
+    else if (ctrl < 0x20) {
+      let acc = ctrl & 0x0F;
+      while (i < bytes.length) {
+        const b = bytes[i++];
+        acc = (acc << 7) | (b & 0x7F);
+        if ((b & 0x80) === 0) break;
+      }
+      runPixels(16 + acc);
+    }
+    // 0010rrrr rrgggggg : 2-byte signed 6-bit delta
+    else if (ctrl < 0x30) {
+      const b1 = bytes[i++];
+      const pack12 = ((ctrl & 0x0F) << 8) | b1;
+      const uR = (pack12 >> 6) & 0x3F;
+      const uG = pack12 & 0x3F;
+      const dR = ((uR ^ 32) - 32) & 0xFF;
+      const dG = ((uG ^ 32) - 32) & 0xFF;
+      const px = applyDelta(lastPixel, (dR << 8) | dG);
+      insertBothCaches(px);
+      statIDelta += 1;
+    }
+    // 0011aaaa : 1 pixel of 16 LRU (4bp)
+    else if (ctrl < 0x40) {
+      decodeTier(1, ctrl & 0x0F);
+      stat4bp += 1;
+    }
+    // 01rrrggg : 1-byte signed 3-bit delta
+    else if (ctrl < 0x80) {
+      const uR = (ctrl >> 3) & 0x07;
+      const uG = ctrl & 0x07;
+      const dR = ((uR ^ 4) - 4) & 0xFF;
+      const dG = ((uG ^ 4) - 4) & 0xFF;
+      const px = applyDelta(lastPixel, (dR << 8) | dG);
+      insertBothCaches(px);
+      statIDelta += 1;
+    }
+    // 10aaabbb : 2 pixels of 8 LRU (3bp)
+    else if (ctrl < 0xC0) {
+      decodeTier(2, (ctrl >> 3) & 0x07);
+      decodeTier(2, ctrl & 0x07);
+      stat3bp += 2;
+    }
+    // 11aabbcc : 3 pixels of 4 LRU (2bp)
+    else {
+      decodeTier(3, (ctrl >> 4) & 0x03);
+      decodeTier(3, (ctrl >> 2) & 0x03);
+      decodeTier(3, ctrl & 0x03);
+      stat2bp += 3;
+    }
+  }
+
+  return { decoded, statSeek, statRaw, statIDelta, statRun, stat4bp, stat3bp, stat2bp, lruHits };
+}
+
+// --- Render 128x32 Compressed Stream Visualization ---
+function renderRawStreamVisual(bytes) {
+  const img = rawVisCtx.createImageData(128, 32);
+  const maxPixels = 128 * 32;
+  for (let p = 0; p < maxPixels; p++) {
+    const bIdx = p * 2;
+    const idx = p << 2;
+    if (bIdx < bytes.length) {
+      img.data[idx + 0] = bytes[bIdx];
+      img.data[idx + 1] = (bIdx + 1 < bytes.length) ? bytes[bIdx + 1] : 0;
+      img.data[idx + 2] = 0;
+      img.data[idx + 3] = 255;
+    } else {
+      img.data[idx + 0] = 0;
+      img.data[idx + 1] = 0;
+      img.data[idx + 2] = 0;
+      img.data[idx + 3] = 255;
+    }
+  }
+  rawVisCtx.putImageData(img, 0, 0);
+}
+
+// --- Pipeline Execution ---
+function runPipeline() {
+  renderMainCanvas();
+
+  let deltaMask = 0;
+  for (let t = 0; t < 4; t++) {
+    const cb = document.getElementById(`delta-${t}`);
+    const wrap = document.getElementById(`tog-wrap-${t}`);
+    if (cb.checked) {
+      deltaMask |= (1 << t);
+      wrap.classList.add('on');
+    } else {
+      wrap.classList.remove('on');
+    }
+  }
+
+  const additive = document.getElementById('opt-additive').checked;
+  const useSeek = document.getElementById('opt-seek').checked;
+  const useInlineDelta = document.getElementById('opt-inline').checked;
+
+  document.getElementById('tog-wrap-add').classList.toggle('cyan-on', additive);
+  document.getElementById('tog-wrap-seek').classList.toggle('cyan-on', additive && useSeek);
+  document.getElementById('tog-wrap-inline').classList.toggle('on', useInlineDelta);
+
+  const compressed = encodeFrameV2(frameRG, prevFrameRG, {
+    deltaMask, additive, useSeek, useInlineDelta
+  });
+
+  renderRawStreamVisual(compressed);
+  const res = decodeAndStatsV2(compressed, prevFrameRG);
+
+  let mismatch = false;
+  for (let k = 0; k < TOTAL_PX; k++) {
+    if (res.decoded[k] !== frameRG[k]) {
+      mismatch = true;
+      break;
+    }
+  }
+  const badge = document.getElementById('verifyBadge');
+  badge.className = mismatch ? 'badge-err' : 'badge-ok';
+  badge.textContent = mismatch ? 'DECODE MISMATCH' : 'LOSSLESS VERIFIED';
+
+  const setStat = (key, label, val, unit, max) => {
+    const pct = Math.min(100, Math.round((val / max) * 100));
+    document.getElementById(`lbl-${key}`).textContent = `${label}: ${val} ${unit}`;
+    document.getElementById(`bar-${key}`).style.width = `${pct}%`;
+    document.getElementById(`pct-${key}`).textContent = `${pct}%`;
+  };
+
+  setStat('size',   'size',     compressed.length, 'bytes', TOTAL_PX * 2);
+  setStat('seek',   'seek',     res.statSeek,      'px',    TOTAL_PX);
+  setStat('raw',    'raw(1-3)', res.statRaw,       'px',    TOTAL_PX);
+  setStat('idelta', '1B/2B Δ',  res.statIDelta,    'px',    TOTAL_PX);
+  setStat('run',    'run',      res.statRun,       'px',    TOTAL_PX);
+  setStat('4bp',    '4bp(16)',  res.stat4bp,       'px',    TOTAL_PX);
+  setStat('3bp',    '3bp(8)',   res.stat3bp,       'px',    TOTAL_PX);
+  setStat('2bp',    '2bp(4)',   res.stat2bp,       'px',    TOTAL_PX);
+
+  // Update 16-entry LRU + RAW histogram
+  let maxHit = 0;
+  for (let k = 0; k < 17; k++) {
+    if (res.lruHits[k] > maxHit) maxHit = res.lruHits[k];
+  }
+  document.getElementById('lruMaxLabel').textContent =
+    `PEAK: ${Math.round((maxHit / TOTAL_PX) * 100)}% (${maxHit} px)`;
+
+  for (let k = 0; k < 17; k++) {
+    const normPct = maxHit > 0 ? (res.lruHits[k] / maxHit) * 100 : 0;
+    lruFills[k].style.height = `${normPct.toFixed(1)}%`;
+    const name = k < 16 ? `Slot ${k}` : 'RAW (0x01..0x03)';
+    lruFills[k].parentElement.parentElement.title = `${name}: ${res.lruHits[k]} px`;
+  }
+
+  // Advance temporal reference frame after encoding
+  prevFrameRG.set(frameRG);
+}
+
+// --- Build 17-Column LRU Chart (0..15 + RAW) ---
+const lruChart = document.getElementById('lruChart');
+const lruFills = [];
+for (let idx = 0; idx < 17; idx++) {
+  const col = document.createElement('div');
+  col.className = 'lru-col';
+  const label = idx < 16 ? idx : 'RAW';
+  col.innerHTML = `<div class="lru-track"><div class="lru-fill"></div></div><span class="lru-idx">${label}</span>`;
+  lruChart.appendChild(col);
+  lruFills.push(col.querySelector('.lru-fill'));
+}
+
+// --- Brush & Palette ---
+const sliderR = document.getElementById('sliderR');
+const sliderG = document.getElementById('sliderG');
+function updateBrushUI() {
+  brushR = parseInt(sliderR.value, 10);
+  brushG = parseInt(sliderG.value, 10);
+  document.getElementById('valR').textContent = brushR;
+  document.getElementById('valG').textContent = brushG;
+  document.getElementById('brushPreview').style.backgroundColor = `rgb(${brushR}, ${brushG}, 0)`;
+}
+function renderPalette() {
+  const list = document.getElementById('paletteList');
+  list.innerHTML = '';
+  palette.forEach(([r, g]) => {
+    const div = document.createElement('div');
+    div.className = 'swatch';
+    div.style.backgroundColor = `rgb(${r}, ${g}, 0)`;
+    div.onclick = () => { sliderR.value = r; sliderG.value = g; updateBrushUI(); };
+    list.appendChild(div);
+  });
+}
+sliderR.oninput = updateBrushUI;
+sliderG.oninput = updateBrushUI;
+document.getElementById('btnAddSwatch').onclick = () => { palette.push([brushR, brushG]); renderPalette(); };
+
+// --- Painting ---
+function paintAtEvent(e) {
+  const rect = mainCanvas.getBoundingClientRect();
+  const cx = Math.floor(((e.touches ? e.touches[0].clientX : e.clientX) - rect.left) * (W / rect.width));
+  const cy = Math.floor(((e.touches ? e.touches[0].clientY : e.clientY) - rect.top) * (H / rect.height));
+  const size = parseInt(document.getElementById('brushSize').value, 10);
+  const color16 = ((brushR & 0xFF) << 8) | (brushG & 0xFF);
+  for (let dy = 0; dy < size; dy++) {
+    for (let dx = 0; dx < size; dx++) {
+      const px = cx + dx, py = cy + dy;
+      if (px >= 0 && px < W && py >= 0 && py < H) frameRG[py * W + px] = color16;
+    }
+  }
+  runPipeline();
+}
+mainCanvas.addEventListener('mousedown', (e) => { isDrawing = true; paintAtEvent(e); });
+window.addEventListener('mousemove', (e) => { if (isDrawing) paintAtEvent(e); });
+window.addEventListener('mouseup', () => { isDrawing = false; });
+
+// --- Image Upload ---
+document.getElementById('imgUpload').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const tmp = document.createElement('canvas');
+    tmp.width = W; tmp.height = H;
+    const tctx = tmp.getContext('2d');
+    tctx.drawImage(img, 0, 0, W, H);
+    const data = tctx.getImageData(0, 0, W, H).data;
+    for (let p = 0; p < TOTAL_PX; p++) {
+      frameRG[p] = (data[p << 2] << 8) | data[(p << 2) + 1];
+    }
+    runPipeline();
+  };
+  img.src = URL.createObjectURL(file);
+});
+
+// --- Shader & Webcam Live Modes ---
+let shaderAnimId = null, shaderFn = null, shaderFrame = 0;
+let camStream = null, camAnimId = null;
+const camVideo = document.getElementById('camVideo');
+const camSelect = document.getElementById('camSelect');
+const camScratch = document.createElement('canvas');
+camScratch.width = W; camScratch.height = H;
+const camCtx = camScratch.getContext('2d', { willReadFrequently: true });
+
+function stopLiveModes() {
+  if (shaderAnimId !== null) { cancelAnimationFrame(shaderAnimId); shaderAnimId = null; }
+  document.getElementById('btnToggleShader').textContent = 'RUN SHADER';
+  if (camAnimId !== null) { cancelAnimationFrame(camAnimId); camAnimId = null; }
+  if (camStream !== null) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  document.getElementById('btnToggleCam').textContent = 'START CAM';
+}
+
+document.getElementById('btnToggleShader').onclick = () => {
+  const was = shaderAnimId !== null;
+  stopLiveModes();
+  if (was) return;
+  try {
+    shaderFn = new Function('x', 'y', 't', 'hueRG',
+      `const {sin,cos,tan,abs,floor,ceil,round,min,max,sqrt,pow,PI}=Math; return (${document.getElementById('shaderExpr').value});`);
+  } catch (e) { alert(e.message); return; }
+  document.getElementById('btnToggleShader').textContent = 'STOP SHADER';
+  const step = () => {
+    if (!shaderFn) return;
+    const t = shaderFrame++;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const res = shaderFn(x, y, t, hueRG);
+        frameRG[y * W + x] = ((Math.max(0, Math.min(255, res[0] | 0))) << 8) | Math.max(0, Math.min(255, res[1] | 0));
+      }
+    }
+    runPipeline();
+    shaderAnimId = requestAnimationFrame(step);
+  };
+  step();
+};
+
+async function populateCameras() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const prev = camSelect.value;
+  camSelect.innerHTML = '';
+  devices.filter(d => d.kind === 'videoinput').forEach((d, idx) => {
+    const opt = document.createElement('option');
+    opt.value = d.deviceId;
+    opt.textContent = d.label || `Camera ${idx + 1}`;
+    camSelect.appendChild(opt);
+  });
+  if (prev) camSelect.value = prev;
+}
+
+document.getElementById('btnToggleCam').onclick = async () => {
+  const was = camStream !== null;
+  stopLiveModes();
+  if (was) return;
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: camSelect.value ? { deviceId: { exact: camSelect.value } } : true,
+      audio: false
+    });
+    camVideo.srcObject = camStream;
+    await camVideo.play();
+    await populateCameras();
+    document.getElementById('btnToggleCam').textContent = 'STOP CAM';
+    const stepCam = () => {
+      if (!camStream) return;
+      if (camVideo.readyState >= camVideo.HAVE_CURRENT_DATA) {
+        camCtx.drawImage(camVideo, 0, 0, W, H);
+        const data = camCtx.getImageData(0, 0, W, H).data;
+        for (let p = 0; p < TOTAL_PX; p++) frameRG[p] = (data[p << 2] << 8) | data[(p << 2) + 1];
+        runPipeline();
+      }
+      camAnimId = requestAnimationFrame(stepCam);
+    };
+    stepCam();
+  } catch (e) { alert('Cam error: ' + e.message); }
+};
+
+// --- Presets & Controls ---
+document.getElementById('btnPresetGrad').onclick = () => {
+  stopLiveModes();
+  frameRG.fill(0);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 32; x++) frameRG[(y + 8) * W + x] = hueRG(x + y * 32, 64);
+  for (let x = 36; x < 124; x++) frameRG[3 * W + x] = frameRG[4 * W + x] = hueRG(255, (x - 36) * 5);
+  runPipeline();
+};
+document.getElementById('btnPresetText').onclick = () => {
+  stopLiveModes();
+  const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H;
+  const tctx = tmp.getContext('2d');
+  tctx.fillStyle = '#000'; tctx.fillRect(0, 0, W, H);
+  tctx.font = 'bold 11px monospace'; tctx.fillStyle = '#ff0'; tctx.fillText('20:50', 2, 12);
+  tctx.font = 'bold 8px monospace'; tctx.fillStyle = '#0f0'; tctx.fillText('Waktu Jelang', 38, 7);
+  tctx.fillStyle = '#fa0'; tctx.fillText("Isya' 04:26", 38, 15);
+  const data = tctx.getImageData(0, 0, W, H).data;
+  for (let p = 0; p < TOTAL_PX; p++) frameRG[p] = (data[p << 2] << 8) | data[(p << 2) + 1];
+  runPipeline();
+};
+document.getElementById('btnPresetNoise').onclick = () => {
+  stopLiveModes();
+  for (let p = 0; p < TOTAL_PX; p++) {
+    frameRG[p] = Math.random() < 0.25 ? ((Math.floor(Math.random() * 256) << 8) | Math.floor(Math.random() * 256)) : 0;
+  }
+  runPipeline();
+};
+document.getElementById('btnClear').onclick = () => { stopLiveModes(); frameRG.fill(0); runPipeline(); };
+
+['delta-0', 'delta-1', 'delta-2', 'delta-3', 'opt-additive', 'opt-seek', 'opt-inline'].forEach(id => {
+  document.getElementById(id).addEventListener('change', runPipeline);
+});
+
+updateBrushUI();
+renderPalette();
+populateCameras();
+document.getElementById('btnPresetGrad').click();
+</script>
+</body>
+</html>

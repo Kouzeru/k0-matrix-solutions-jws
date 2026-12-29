@@ -10,9 +10,7 @@ void loop() {}
 #else
   #include <ESP8266WiFi.h>
 #endif
-#include "AudioFileSourceSPIFFS.h"
-#include "AudioFileSourceID3.h"
-#include "AudioGeneratorMP3.h"
+#include "AudioGeneratorAAC.h"
 #include "AudioOutputI2SNoDAC.h"
 
 // To run, set your ESP8266 build to 160MHz, and include a SPIFFS of 512KB or greater.
@@ -21,60 +19,50 @@ void loop() {}
 
 // pno_cs from https://ccrma.stanford.edu/~jos/pasp/Sound_Examples.html
 
-AudioGeneratorMP3 *mp3;
-AudioFileSourceSPIFFS *file;
+AudioGeneratorAAC *aac;
+
+#define loadFromSPIFFS
+#ifdef loadFromSPIFFS
+  #include "AudioFileSourceSPIFFS.h"
+  #define SONGNAME ("/audio.aac")
+  AudioFileSourceSPIFFS *file;
+#else
+  #include "AudioFileSourcePROGMEM.h"
+  #include "sampleaac.h"
+  #define SONGNAME (sampleaac)
+  AudioFileSourcePROGMEM *file;
+#endif
+
 AudioOutputI2SNoDAC *out;
-AudioFileSourceID3 *id3;
-
-// Called when a metadata event occurs (i.e. an ID3 tag, an ICY block, etc.
-void MDCallback(void *cbData, const char *type, bool isUnicode, const char *string)
-{
-  (void)cbData;
-  Serial.printf("ID3 callback for: %s = '", type);
-
-  if (isUnicode) {
-    string += 2;
-  }
-  
-  while (*string) {
-    char a = *(string++);
-    if (isUnicode) {
-      string++;
-    }
-    Serial.printf("%c", a);
-  }
-  Serial.printf("'\n");
-  Serial.flush();
-}
-
 
 void setupaudio()
 {
-  WiFi.mode(WIFI_OFF); 
+  //WiFi.mode(WIFI_OFF); 
   Serial.begin(115200);
   delay(1000);
   SPIFFS.begin();
-  Serial.printf("Sample MP3 playback begins...\n");
 
   audioLogger = &Serial;
-  file = new AudioFileSourceSPIFFS("/tsukite3.mp3");
-  id3 = new AudioFileSourceID3(file);
-  id3->RegisterMetadataCB(MDCallback, (void*)"ID3TAG");
+  #ifdef loadFromSPIFFS
+    file = new AudioFileSourceSPIFFS(SONGNAME);
+  #else
+    file = new AudioFileSourcePROGMEM(SONGNAME, sizeof(SONGNAME));
+  #endif
   out = new AudioOutputI2SNoDAC();
-  mp3 = new AudioGeneratorMP3();
-  mp3->begin(id3, out);
+  aac = new AudioGeneratorAAC();
+  aac->begin(file, out);
 }
 
 void loopaudio()
 {
-  if (mp3->isRunning()) {
-    if (!mp3->loop()) mp3->stop();
+  if (aac->isRunning()) {
+    if (!aac->loop()){
+      aac->stop();
+      aac->~AudioGeneratorAAC();
+    }
   } else {
-    Serial.printf("MP3 done\n");
-    delay(1000);
-    mp3->~AudioGeneratorMP3();
-    mp3 = new AudioGeneratorMP3();
-    mp3->begin(id3, out);
+    //Serial.printf("AAC done\n");
+    //delay(1000);
   }
 }
 #endif

@@ -1,0 +1,18 @@
+const char* hadist_harian[] = {
+	"\"Barangsiapa bersuci di rumahnya, kemudian berjalan ke salah satu rumah Allah (masjid) untuk melaksanakan kewajiban yang Allah tetapkan, maka kedua langkahnya yang satu menghapus kesalahan dan satunya lagi meninggikan derajat.\" - ( HR. Imam Muslim )",
+	"\"Shalat berjamaah lebih utama 27 derajat dibanding shalat sendirian.\" - ( HR. Imam Muslim )",
+	"\"Kebersihan itu sebagian dari iman.\" ( HR. Ahmad )",
+	"\"Sesungguhnya Allah Ta'ala itu baik (dan) menyukai kebaikan, bersih (dan) menyukai kebersihan, mulia (dan) menyukai kemuliaan, bagus (dan) menyukai kebagusan. Oleh sebab itu, bersihkanlah lingkunganmu.\" ( HR. At- Tirmidzi )",
+	"\"Bahwsanya Rasulullah saw. bersabda, 'Ketika seorang laki-laki sedang berjalan di jalan, ia menemukan dahan berduri, maka ia mengambilnya (karena mengganggunya). Lalu Allah Swt. berterima kasih kepadanya dan mengampuni dosanya'.\" ( HR. Bukhari )"
+};
+
+
+const char* quran_shalat[] = {
+"\"Tegakkanlah sholat, tunaikanlah zakat, dan rukuklah beserta orang-orang yang rukuk. \"(Q.S Al-Baqarah: 43)",
+"\"Mohonlah pertolongan (kepada Allah) dengan sabar dan sholat. Sesungguhnya (sholat) itu benar-benar berat, kecuali bagi orang-orang yang khusyuk.\" (Q.S Al-Baqarah: 45)",
+"\"Peliharalah semua sholat (fardu) dan salat Wusṭā. Berdirilah karena Allah (dalam sholat) dengan khusyu.\"  (Q.S Al-Baqarah: 238)",
+"\"Apabila kamu telah menyelesaikan sholat, berdzikirlah kepada Allah (mengingat dan menyebut-Nya), baik ketika kamu berdiri, duduk, maupun berbaring. Apabila kamu telah merasa aman, laksanakanlah sholat itu (dengan sempurna). Sesungguhnya sholat itu merupakan kewajiban yang waktunya telah ditentukan atas orang-orang mukmin.\" (Q.S An-Nisa:103)",
+"\"Dirikanlah sholat pada kedua ujung hari (pagi dan petang) dan pada bagian-bagian malam. Sesungguhnya perbuatan-perbuatan baik menghapus kesalahan-kesalahan. Itu adalah peringatan bagi orang-orang yang selalu mengingat (Allah).\" Hud:114",
+"\"Sungguh, Allah menyukai orang-orang yang tobat dan menyukai orang-orang yang menyucikan diri.\" - (Q.S Al-Baqarah: 222)"
+};
+
